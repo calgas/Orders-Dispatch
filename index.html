@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
-<meta name="app-version" content="4.2.1">
+<meta name="app-version" content="4.3.0">
 <meta name="theme-color" content="#15181d">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
@@ -349,6 +349,21 @@
   .steps i.done { background: var(--ok); } .steps i.half { background: linear-gradient(90deg, var(--ok) 50%, var(--warn) 50%); } .steps i.hold { background: var(--bad); }
   table.tbl { width: 100%; border-collapse: collapse; font-size: 13px; }
   .tbl th { text-align: left; font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--ink-faint); font-weight: 700; padding: 10px 14px; border-bottom: 1px solid var(--line); white-space: nowrap; position: sticky; top: 0; background: var(--panel); z-index: 1; }
+  /* Sortable tables (4.3.0): click a heading to sort, again to reverse. */
+  .tbl th.th-sort { cursor: pointer; user-select: none; }
+  .tbl th.th-sort:hover { color: var(--ink); }
+  .tbl th.th-sort.on { color: var(--copper); }
+  .tbl th.th-sort:focus-visible { outline: 2px solid var(--copper); outline-offset: -2px; }
+  .tbl th .sort-ind { margin-left: 5px; font-size: 9.5px; opacity: .45; letter-spacing: 0; }
+  .tbl th.th-sort.on .sort-ind { opacity: 1; }
+  /* A thin bar along the top while the app fetches the latest figures. */
+  .topload { position: fixed; left: 0; right: 0; top: 0; height: 3px; z-index: 300; overflow: hidden; pointer-events: none; }
+  .topload::before { content: ''; position: absolute; top: 0; bottom: 0; width: 40%; background: var(--copper); border-radius: 0 3px 3px 0; animation: topload 1.1s ease-in-out infinite; }
+  @keyframes topload { from { left: -40%; } to { left: 100%; } }
+  @media (prefers-reduced-motion: reduce) { .topload::before { animation: none; left: 0; width: 100%; opacity: .6; } }
+  .prod-sum { display: flex; flex-wrap: wrap; gap: 6px 18px; align-items: baseline; padding: 12px 16px; margin-bottom: 12px; }
+  .prod-sum b.mono { font-size: 14px; }
+  .prod-sum span small { color: var(--ink-faint); margin-left: 3px; }
   .tbl td { padding: 10px 14px; border-bottom: 1px solid var(--line-soft); white-space: nowrap; }
   .tbl tbody tr { cursor: pointer; } .tbl tbody tr:hover td { background: var(--hover); }
   .tbl .num { text-align: right; font-variant-numeric: tabular-nums; font-family: var(--mono); font-size: 12.5px; }
@@ -815,6 +830,7 @@ a.ca-card:focus-visible { outline: 2px solid var(--ca); outline-offset: 2px; }
 </div>
 
 <div id="modalRoot"></div>
+<div id="topLoad" class="topload hidden" role="progressbar" aria-label="Getting the latest figures"></div>
 <div id="printRoot"></div>
 <div id="toasts"></div>
 <input type="file" id="fileInput" accept="image/*" class="hidden">
@@ -1255,7 +1271,7 @@ var CalgasFiles = (function () {
    app opens at once next time and refreshes behind what is on screen.
    ========================================================================= */
 
-const APP_VERSION = '4.2.1';
+const APP_VERSION = '4.3.0';
 const OD_API_URL = 'https://script.google.com/macros/s/AKfycbx_STLX2W1VDwOsxv3UpdpbPitg2ICXHXtbItWEvesmoQsuBdKO9Eg6KHwSoIZlPeO0CA/exec';
 const STOCK_API_URL = 'https://script.google.com/macros/s/AKfycbzs_aW0G-NvVvs-_Yk41d4esq1lkKVBTzQEQTrbbIKe7kQfoYdXD3cuhd6Wt2UQ6MU0/exec';
 const APP_URL = 'https://calgas.github.io/Orders-Dispatch/';
@@ -1270,7 +1286,7 @@ const S = {
   inflight: 0,
   lastSync: 0,
   route: { page: 'overview' },
-  view: { orderFilter: 'open', dispatchFilter: 'month', search: '', receiveFilter: 'waiting' }
+  view: { orderFilter: 'open', dispatchFilter: 'month', search: '', receiveFilter: 'waiting', sort: {}, orderProduct: '' }
 };
 
 /* ---------- small helpers ---------- */
@@ -1511,6 +1527,13 @@ function applyData(D, from) {
   buildIndex();
   if (from !== 'cache') { S.lastSync = Date.now(); store(cacheKey(), JSON.stringify({ at: S.lastSync, v: APP_VERSION, D })); }
 }
+// A save puts what the server sent back on screen at once (4.3.0); the full
+// refresh behind it brings everything else. key: the field that identifies it.
+function upsertLocal(list, rows, key) {
+  const D = S.D; if (!D || !rows) return;
+  [].concat(rows).forEach(r => { if (!r) return; const i = D[list].findIndex(x => x[key] === r[key]); if (i > -1) D[list][i] = r; else D[list].push(r); });
+}
+function savedLocal() { buildIndex(); store(cacheKey(), JSON.stringify({ at: S.lastSync, v: APP_VERSION, D: S.D })); renderNav(); render(); }
 async function refresh(quiet) {
   try {
     const D = await api('getBootstrap', {});
@@ -1612,6 +1635,47 @@ function reasonBox(title, label, opts) {
     });
   });
 }
+/* ---------- sortable tables (4.3.0, the same as Batch Card Tracker) ----------
+   Click a column heading to sort by it; click again to reverse. Empty values
+   always go last. S.view.sort[table] = { k: column, dir: 1 | -1 }; with none
+   picked a table keeps its own order. */
+function thSort(tid, key, label, cls) {
+  const s = S.view.sort[tid] || {}, on = s.k === key;
+  return `<th class="th-sort ${cls || ''}${on ? ' on' : ''}" data-act="sort" data-t="${tid}" data-k="${esc(key)}" tabindex="0" aria-sort="${on ? (s.dir > 0 ? 'ascending' : 'descending') : 'none'}" title="Sort by ${esc(String(label).toLowerCase())}">${esc(label)}<span class="sort-ind" aria-hidden="true">${on ? (s.dir > 0 ? '\u25B2' : '\u25BC') : '\u21C5'}</span></th>`;
+}
+function sortValue(v) {
+  if (v === '' || v === null || v === undefined) return '';
+  if (typeof v === 'number') return isFinite(v) ? v : '';
+  const n = Number(String(v).replace(/,/g, ''));
+  return String(v).trim() !== '' && isFinite(n) ? n : String(v);
+}
+function sortRows(tid, rows, valueOf) {
+  const s = S.view.sort[tid];
+  if (!s || !s.k) return rows;
+  const keyed = rows.map(r => ({ r, v: sortValue(valueOf(r, s.k)) }));
+  const blank = keyed.filter(x => x.v === ''), full = keyed.filter(x => x.v !== '');
+  full.sort((a, b) => {
+    const c = typeof a.v === 'number' && typeof b.v === 'number' ? a.v - b.v : String(a.v).localeCompare(String(b.v), undefined, { numeric: true, sensitivity: 'base' });
+    return c * s.dir;
+  });
+  return full.concat(blank).map(x => x.r);
+}
+// Dates sort newest first on the first click; everything else A–Z / low–high.
+const SORT_DESC_FIRST = ['date', 'when', 'received', 'finished'];
+/* ---------- the latest figures, with something to watch while they come ---------- */
+let loadDepth = 0;
+function topLoad(on) { loadDepth = Math.max(0, loadDepth + (on ? 1 : -1)); const t = $('#topLoad'); if (t) t.classList.toggle('hidden', !loadDepth); }
+// Forms that rely on what is in stores start from figures at most 30 s old.
+// Older ones are fetched first, with the button turning and a bar along the
+// top; past 10 s the form opens anyway and the figures follow.
+async function withFresh(el, fn, label) {
+  if (Date.now() - S.lastSync < 30000) return fn();
+  const done = btnBusy(el, label || 'Getting the latest\u2026');
+  topLoad(true);
+  try { await Promise.race([refresh(true), new Promise(r => setTimeout(r, 10000))]); }
+  finally { topLoad(false); done(); }
+  fn();
+}
 function btnBusy(btn, text) { if (!btn) return () => {}; const html = btn.innerHTML; btn.disabled = true; btn.innerHTML = '<span class="spin"></span> ' + esc(text || 'Saving…'); return () => { btn.disabled = false; btn.innerHTML = html; }; }
 
 /* ---------- theme and zoom ---------- */
@@ -1630,6 +1694,13 @@ function setZoom(z) {
 function stepZoom(d) { const z = currentZoom(); const i = ZOOMS.findIndex(x => Math.abs(x - z) < 0.01); setZoom(d === 0 ? 1 : ZOOMS[Math.max(0, Math.min(ZOOMS.length - 1, (i < 0 ? 2 : i) + d))]); }
 
 const ACT = {};
+ACT.sort = (el) => {
+  const t = el.dataset.t, k = el.dataset.k, s = S.view.sort[t];
+  S.view.sort[t] = s && s.k === k ? { k, dir: -s.dir } : { k, dir: SORT_DESC_FIRST.indexOf(k) > -1 ? -1 : 1 };
+  const refocus = el === document.activeElement;
+  render();
+  const th = document.querySelector(`th[data-t="${t}"][data-k="${k}"]`); if (th && refocus) th.focus();
+};
 
 /* ---------- pull to refresh (touch screens) ----------
    The browser's own pull-to-refresh reloads the whole page and is switched
@@ -2036,26 +2107,95 @@ function renderOverview() {
    ========================================================================= */
 function renderOrders() {
   setTitle('Orders', 'Orders');
+  if (location.hash.indexOf('?product=') > -1) {
+    // From the top search: every order with this product.
+    S.view.orderProduct = decodeURIComponent(location.hash.split('?product=')[1] || ''); S.view.orderFilter = 'all'; S.view.orderSearch = '';
+    history.replaceState(null, '', '#/orders');
+  }
   const v = S.view, q = (v.orderSearch || '').toLowerCase();
-  const all = S.D.orders.slice().sort((a, b) => String(b.Order_No).localeCompare(String(a.Order_No)));
   const st = (o) => orderState(o);
+  // Product search (4.3.0): the orders with one product, and that product's figures in each.
+  const pc = U(v.orderProduct || ''), prodName = pc ? (productsInOrders().find(p => U(p.code) === pc) || {}).name || fgName(pc) : '';
+  const pLines = (o) => openLines(o.Order_No).filter(l => U(l.FG_Code) === pc);
+  const pSum = (o) => pLines(o).reduce((t, l) => { const x = S.by.use[l.Line_ID]; t.qty += num(l.Qty); t.prod += x.inProd; t.stores += x.inStores + x.fromStock; t.disp += x.dispatched; t.make += x.toMake; return t; }, { qty: 0, prod: 0, stores: 0, disp: 0, make: 0 });
+  let all = S.D.orders.slice().sort((a, b) => String(b.Order_No).localeCompare(String(a.Order_No)));
+  if (pc) all = all.filter(o => pLines(o).length);
   const segs = [['open', 'Open', all.filter(o => st(o).open).length], ['late', 'Late', all.filter(o => st(o).late && st(o).open).length],
                 ['done', 'Completed', all.filter(o => ['done', 'closed'].indexOf(st(o).k) > -1).length], ['all', 'All', all.length]];
   let list = all.filter(o => v.orderFilter === 'all' ? true : v.orderFilter === 'open' ? st(o).open : v.orderFilter === 'late' ? st(o).open && st(o).late : ['done', 'closed'].indexOf(st(o).k) > -1);
   if (q) list = list.filter(o => [o.Order_No, o.Customer_Name, o.Customer_PO, openLines(o.Order_No).map(l => l.FG_Code + ' ' + l.Product_Name).join(' ')].join(' ').toLowerCase().indexOf(q) > -1);
+  const sums = {}; if (pc) list.forEach(o => { sums[o.Order_No] = pSum(o); });
+  list = sortRows('orders', list, (o, k) => {
+    const s = st(o), ls = openLines(o.Order_No), ps = sums[o.Order_No] || {};
+    return { no: o.Order_No, date: num(o.Order_Date), cust: o.Customer_Name, po: o.Customer_PO, items: ls.length === 1 ? ls[0].FG_Code : ls.length, qty: s.t.qty, prog: s.t.qty ? s.t.disp / s.t.qty : '',
+             due: num(o.Required_By) || '', status: s.label || s.k, pqty: ps.qty, pprod: ps.prod, pstores: ps.stores, pdisp: ps.disp, pmake: ps.make }[k];
+  });
+  const head = pc
+    ? [thSort('orders', 'no', 'Order'), thSort('orders', 'date', 'Date'), thSort('orders', 'cust', 'Customer'), thSort('orders', 'pqty', 'Ordered', 'num'), thSort('orders', 'pprod', 'In production', 'num'),
+       thSort('orders', 'pstores', 'In stores', 'num'), thSort('orders', 'pdisp', 'Dispatched', 'num'), thSort('orders', 'pmake', 'To make', 'num'), thSort('orders', 'due', 'Needed by'), thSort('orders', 'status', 'Status')].join('')
+    : [thSort('orders', 'no', 'Order'), thSort('orders', 'date', 'Date'), thSort('orders', 'cust', 'Customer'), thSort('orders', 'po', 'Customer PO'), thSort('orders', 'items', 'Items'), thSort('orders', 'qty', 'Qty', 'num'),
+       thSort('orders', 'prog', 'Progress'), thSort('orders', 'due', 'Needed by'), thSort('orders', 'status', 'Status')].join('');
   const rows = list.map(o => {
     const s = st(o), ls = openLines(o.Order_No);
-    return `<tr class="click" data-act="open-order" data-o="${esc(o.Order_No)}"><td class="mono"><b>${esc(o.Order_No)}</b></td><td>${day(o.Order_Date)}</td><td>${esc(o.Customer_Name)}${o.Priority === 'Urgent' ? ' <span class="badge b-bad">Urgent</span>' : ''}</td>
+    const cust = `<td>${esc(o.Customer_Name)}${o.Priority === 'Urgent' ? ' <span class="badge b-bad">Urgent</span>' : ''}</td>`;
+    if (pc) {
+      const ps = sums[o.Order_No];
+      return `<tr class="click" data-act="open-order" data-o="${esc(o.Order_No)}"><td class="mono"><b>${esc(o.Order_No)}</b></td><td>${day(o.Order_Date)}</td>${cust}
+        <td class="num">${fmtNum(ps.qty)}</td><td class="num">${fmtNum(ps.prod)}</td><td class="num">${fmtNum(ps.stores)}</td><td class="num">${fmtNum(ps.disp)}</td><td class="num"><b>${fmtNum(ps.make)}</b></td>
+        <td>${o.Required_By ? day(o.Required_By) : '—'}</td><td>${badge(s)}</td></tr>`;
+    }
+    return `<tr class="click" data-act="open-order" data-o="${esc(o.Order_No)}"><td class="mono"><b>${esc(o.Order_No)}</b></td><td>${day(o.Order_Date)}</td>${cust}
       <td>${esc(o.Customer_PO || '')}</td><td>${ls.length === 1 ? esc(ls[0].FG_Code) : plural(ls.length, 'item')}</td><td class="num">${fmtNum(s.t.qty)}</td>
       <td>${progBar(s.t)}</td><td>${o.Required_By ? day(o.Required_By) : '—'}</td><td>${badge(s)}</td></tr>`;
   }).join('');
-  return `<div class="page-head"><div><p style="margin:0">${plural(list.length, 'order')} shown</p></div>${S.D.can.orders ? `<button class="btn btn-primary" data-act="new-order">${ico('plus')}New order</button>` : ''}</div>
+  let sum = '';
+  if (pc) {
+    const t = list.reduce((a, o) => { const x = sums[o.Order_No]; ['qty', 'prod', 'stores', 'disp', 'make'].forEach(k => { a[k] += x[k]; }); return a; }, { qty: 0, prod: 0, stores: 0, disp: 0, make: 0 });
+    const free = storesPool().filter(p => !p.r.Line_ID && U(p.r.FG_Code) === pc).reduce((a, p) => a + p.left, 0), fg = (S.by.fg[pc] || {}).balance;
+    sum = `<div class="card prod-sum"><b class="mono">${esc(pc)}</b><span class="muted" style="flex:1 1 200px">${esc(prodName)}</span>
+      <span><b>${fmtNum(t.qty)}</b><small>ordered</small></span><span><b>${fmtNum(t.prod)}</b><small>in production</small></span><span><b>${fmtNum(t.stores)}</b><small>in stores</small></span>
+      <span><b>${fmtNum(t.disp)}</b><small>dispatched</small></span><span><b>${fmtNum(t.make)}</b><small>to make</small></span>
+      <span title="Received batches made for stock, not for an order"><b>${fmtNum(free)}</b><small>spare in stores</small></span>${fg !== undefined ? `<span><b>${fmtNum(fg)}</b><small>FG stock</small></span>` : ''}</div>`;
+  }
+  return `<div class="page-head"><div><p style="margin:0">${plural(list.length, 'order')} shown${pc ? ' with ' + esc(pc) : ''}</p></div>${S.D.can.orders ? `<button class="btn btn-primary" data-act="new-order">${ico('plus')}New order</button>` : ''}</div>
     <div class="toolbar"><div class="seg">${segs.map(s => `<button class="${v.orderFilter === s[0] ? 'on' : ''}" data-act="ofilter" data-v="${s[0]}">${s[1]} <span class="faint">${s[2]}</span></button>`).join('')}</div>
-      <span class="grow"></span><input class="input" id="orderSearch" placeholder="Filter orders" value="${esc(v.orderSearch || '')}" style="max-width:240px"></div>
-    ${list.length ? `<div class="card tbl-wrap"><table class="tbl"><thead><tr><th>Order</th><th>Date</th><th>Customer</th><th>Customer PO</th><th>Items</th><th class="num">Qty</th><th>Progress</th><th>Needed by</th><th>Status</th></tr></thead><tbody>${rows}</tbody></table></div><div style="padding:10px 4px">${LEGEND}</div>`
-      : `<div class="card empty"><div class="big">📋</div>No orders here.${S.D.can.orders ? ' <a href="#" data-act="new-order">Enter an order</a>' : ''}</div>`}`;
+      <span class="grow"></span>
+      <div style="display:flex;gap:6px;align-items:center"><input class="input mono" id="orderProduct" list="orderProducts" placeholder="Product (FG code or name)" value="${esc(v.orderProduct || '')}" autocomplete="off" style="max-width:250px;text-transform:uppercase" aria-label="Show orders with this product">
+        <datalist id="orderProducts">${productsInOrders().map(p => `<option value="${esc(p.code)}" label="${esc(p.name + ' · ' + plural(p.orders, 'order'))}"></option>`).join('')}</datalist>
+        ${pc ? `<button class="btn btn-ghost btn-sm" data-act="oproduct-clear" title="Show all products">${ico('x')}</button>` : ''}</div>
+      <input class="input" id="orderSearch" placeholder="Order, customer, PO or product" value="${esc(v.orderSearch || '')}" style="max-width:240px" aria-label="Filter orders"></div>
+    ${sum}
+    ${list.length ? `<div class="card tbl-wrap"><table class="tbl"><thead><tr>${head}</tr></thead><tbody>${rows}</tbody></table></div><div style="padding:10px 4px">${LEGEND}</div>`
+      : `<div class="card empty"><div class="big">📋</div>${pc ? 'No orders here with ' + esc(pc) + '.' : 'No orders here.'}${S.D.can.orders && !pc ? ' <a href="#" data-act="new-order">Enter an order</a>' : ''}</div>`}`;
 }
-afterRender.orders = () => { const i = $('#orderSearch'); if (i) i.addEventListener('input', debounce(() => { S.view.orderSearch = i.value; render(); $('#orderSearch').focus(); const n = $('#orderSearch'); n.setSelectionRange(n.value.length, n.value.length); }, 250)); };
+// Every product on an order (not cancelled lines), with how many orders have it.
+function productsInOrders() {
+  const m = {};
+  S.D.lines.forEach(l => {
+    if (l.Status === 'Cancelled' || !S.by.order[l.Order_No]) return;
+    const k = U(l.FG_Code); if (!k) return;
+    const x = m[k] = m[k] || { code: l.FG_Code, name: l.Product_Name || fgName(l.FG_Code), orders: {}, open: 0 };
+    x.orders[l.Order_No] = 1;
+  });
+  return Object.keys(m).map(k => { const x = m[k], nos = Object.keys(x.orders); return { code: x.code, name: x.name, orders: nos.length, open: nos.filter(no => isOpen(S.by.order[no])).length }; })
+    .sort((a, b) => String(a.code).localeCompare(String(b.code)));
+}
+afterRender.orders = () => {
+  const i = $('#orderSearch'); if (i) i.addEventListener('input', debounce(() => { S.view.orderSearch = i.value; render(); $('#orderSearch').focus(); const n = $('#orderSearch'); n.setSelectionRange(n.value.length, n.value.length); }, 250));
+  // Picks a product from the list, or a typed code / name that matches one.
+  const pi = $('#orderProduct');
+  if (pi) {
+    const pick = () => {
+      const t = pi.value.trim(), all = productsInOrders();
+      if (!t) { if (S.view.orderProduct) { S.view.orderProduct = ''; render(); } return; }
+      const hit = all.find(p => U(p.code) === U(t)) || (all.filter(p => (p.code + ' ' + p.name).toUpperCase().indexOf(U(t)) > -1).length === 1 ? all.find(p => (p.code + ' ' + p.name).toUpperCase().indexOf(U(t)) > -1) : null);
+      if (hit && U(hit.code) !== U(S.view.orderProduct)) { S.view.orderProduct = hit.code; render(); $('#orderProduct').focus(); }
+    };
+    pi.addEventListener('change', pick);
+    pi.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); pick(); } if (e.key === 'Escape' && pi.value) { pi.value = ''; pick(); } });
+  }
+};
+ACT['oproduct-clear'] = () => { S.view.orderProduct = ''; render(); };
 ACT.ofilter = (el) => { S.view.orderFilter = el.dataset.v; render(); };
 ACT['open-order'] = (el) => go('#/order/' + encodeURIComponent(el.dataset.o));
 ACT['new-order'] = () => openOrderForm();
@@ -2071,7 +2211,8 @@ function renderOrder(r) {
   if (o.Status === 'Open' && can.orders) acts.push(`<button class="btn btn-ghost" data-act="close-order" data-o="${esc(o.Order_No)}">${ico('check')}Close</button>`);
   if (o.Status === 'Open' && can.orders && !s.t.disp) acts.push(`<button class="btn btn-soft-bad" data-act="cancel-order" data-o="${esc(o.Order_No)}">${ico('x')}Cancel order</button>`);
   if (o.Status !== 'Open' && can.orders) acts.push(`<button class="btn btn-ghost" data-act="reopen-order" data-o="${esc(o.Order_No)}">${ico('undo')}Reopen</button>`);
-  const lines = openLines(o.Order_No).map(l => {
+  const lines = sortRows('olines', openLines(o.Order_No), (l, k) => { const x = S.by.use[l.Line_ID];
+    return { no: num(l.Line_No), item: l.FG_Code, qty: num(l.Qty), rate: l.Rate === '' ? '' : num(l.Rate), prod: x.inProd, stores: x.inStores + x.fromStock, disp: x.dispatched, make: x.toMake }[k]; }).map(l => {
     const x = S.by.use[l.Line_ID];
     const batches = x.batches.map(b => { const rc = S.by.receiptOfBatch[U(b.Batch_No)]; return `${bctLink(b.Batch_No)} <span class="muted">${rc ? 'in stores' : b.Audited ? 'passed FA' : b.Status === 'Open' ? 'stage ' + Math.ceil(num(b.Step) / 2 + 0.5) : b.Status}</span>`; }).join('<br>');
     return `<tr><td>${num(l.Line_No)}</td><td><b class="mono">${esc(l.FG_Code)}</b><small class="muted" style="display:block">${esc(l.Product_Name)}</small>${l.Remarks ? `<small style="display:block">${esc(l.Remarks)}</small>` : ''}</td>
@@ -2087,7 +2228,7 @@ function renderOrder(r) {
     <div class="detail-grid"><div><div class="label">Ship to</div><div>${esc(o.Ship_To || [c.Ship_Address || c.Bill_Address, c.Ship_City || c.Bill_City].filter(Boolean).join(', ') || '—')}</div></div>
       <div><div class="label">Progress</div>${progBar(s.t)}<small class="muted">${fmtNum(s.t.disp)} of ${fmtNum(s.t.qty)} dispatched${seesRates() && s.t.value ? ' · order value ₹' + money(s.t.value) : ''}</small></div>
       ${o.Remarks ? `<div><div class="label">Remarks</div><div>${esc(o.Remarks)}</div></div>` : ''}${o.Close_Reason ? `<div><div class="label">${esc(o.Status)}</div><div>${esc(o.Close_Reason)}</div></div>` : ''}</div></div>
-    <div class="card tbl-wrap" style="margin-top:16px"><table class="tbl"><thead><tr><th>#</th><th>Item</th><th class="num">Ordered</th>${seesRates() ? '<th class="num">Rate</th>' : ''}<th>Batches</th><th class="num">In production</th><th class="num">In stores</th><th class="num">Dispatched</th><th class="num">To make</th><th></th></tr></thead><tbody>${lines}</tbody></table></div>
+    <div class="card tbl-wrap" style="margin-top:16px"><table class="tbl"><thead><tr>${thSort('olines', 'no', '#')}${thSort('olines', 'item', 'Item')}${thSort('olines', 'qty', 'Ordered', 'num')}${seesRates() ? thSort('olines', 'rate', 'Rate', 'num') : ''}<th>Batches</th>${thSort('olines', 'prod', 'In production', 'num')}${thSort('olines', 'stores', 'In stores', 'num')}${thSort('olines', 'disp', 'Dispatched', 'num')}${thSort('olines', 'make', 'To make', 'num')}<th></th></tr></thead><tbody>${lines}</tbody></table></div>
     <div class="card" style="margin-top:16px"><div class="card-head"><div><h3>Dispatches</h3></div></div><div class="rows" style="margin-top:10px">${dRows || '<div class="empty">Nothing dispatched yet.</div>'}</div></div>`;
 }
 ACT['edit-order'] = (el) => openOrderForm(S.by.order[el.dataset.o]);
@@ -2099,9 +2240,7 @@ async function setOrderStatus(no, status, title, label, opts) {
 ACT['close-order'] = (el) => setOrderStatus(el.dataset.o, 'Closed', 'Close ' + el.dataset.o + '?', 'Why is it closed with items not dispatched? (e.g. customer took less)', { ok: 'Close order' });
 ACT['cancel-order'] = (el) => setOrderStatus(el.dataset.o, 'Cancelled', 'Cancel ' + el.dataset.o + '?', 'Why is it cancelled?', { ok: 'Cancel order', danger: true });
 ACT['reopen-order'] = (el) => setOrderStatus(el.dataset.o, 'Open');
-// Forms that depend on what is in stores start from the latest figures.
-async function withFresh(fn) { if (Date.now() - S.lastSync > 15000) await refresh(true); fn(); }
-ACT['dispatch-order'] = (el) => withFresh(() => openDispatchForm({ orderNo: el.dataset.o }));
+ACT['dispatch-order'] = (el) => withFresh(el, () => openDispatchForm({ orderNo: el.dataset.o }), 'Getting the latest stock\u2026');
 
 /* =========================================================================
    PLAN — what is still to be made, by item and by order
@@ -2113,17 +2252,21 @@ function renderPlan() {
   const byItem = {};
   todo.forEach(z => { const k = U(z.l.FG_Code); (byItem[k] = byItem[k] || { code: z.l.FG_Code, name: z.l.Product_Name, make: 0, orders: 0 }); byItem[k].make += z.x.toMake; byItem[k].orders++; });
   const stockFree = (code) => storesPool().filter(p => !p.r.Line_ID && U(p.r.FG_Code) === U(code)).reduce((t, p) => t + p.left, 0);
-  const items = Object.keys(byItem).map(k => byItem[k]).sort((a, b) => b.make - a.make);
-  const inProd = S.D.batches.filter(b => b.Status === 'Open' || (b.Audited && !S.by.receiptOfBatch[U(b.Batch_No)]));
+  const items = sortRows('planItem', Object.keys(byItem).map(k => byItem[k]).sort((a, b) => b.make - a.make),
+    (i, k) => ({ item: i.code, make: i.make, orders: i.orders, spare: stockFree(i.code), fg: (S.by.fg[U(i.code)] || {}).balance }[k]));
+  const todoS = sortRows('planLine', todo, (z, k) => ({ due: num(z.l.Required_By || z.o.Required_By) || '', order: z.o.Order_No, cust: z.o.Customer_Name, item: z.l.FG_Code, qty: num(z.l.Qty), covered: num(z.l.Qty) - z.x.toMake, make: z.x.toMake }[k]));
+  const where = (b) => b.Audited ? 99 : b.On_Hold ? -1 : num(b.Step);
+  const inProd = sortRows('planProd', S.D.batches.filter(b => b.Status === 'Open' || (b.Audited && !S.by.receiptOfBatch[U(b.Batch_No)])),
+    (b, k) => ({ batch: b.Batch_No, item: b.FG_Code || b.Part_Code, for: b.Order_No || 'Stock', qty: num(b.Audited ? b.Final_Good : b.Good_Qty), where: where(b) }[k]));
   return `<div class="page-head"><div><p style="margin:0">What is still to be put into batches, so every order can be dispatched.</p></div></div>
-    <div class="card tbl-wrap"><div class="card-head"><div><h3>By item</h3><p>Total still to make, across open orders</p></div></div><table class="tbl"><thead><tr><th>Item</th><th class="num">To make</th><th class="num">Orders</th><th class="num">Spare in stores (made for stock)</th><th class="num">FG stock (Stock Management)</th></tr></thead><tbody>
+    <div class="card tbl-wrap"><div class="card-head"><div><h3>By item</h3><p>Total still to make, across open orders</p></div></div><table class="tbl"><thead><tr>${thSort('planItem', 'item', 'Item')}${thSort('planItem', 'make', 'To make', 'num')}${thSort('planItem', 'orders', 'Orders', 'num')}${thSort('planItem', 'spare', 'Spare in stores (made for stock)', 'num')}${thSort('planItem', 'fg', 'FG stock (Stock Management)', 'num')}</tr></thead><tbody>
       ${items.map(i => `<tr><td><b class="mono">${esc(i.code)}</b><small class="muted" style="display:block">${esc(i.name)}</small></td><td class="num"><b>${fmtNum(i.make)}</b></td><td class="num">${i.orders}</td><td class="num">${fmtNum(stockFree(i.code))}</td><td class="num">${fmtNum((S.by.fg[U(i.code)] || {}).balance)}</td></tr>`).join('') || '<tr><td colspan="5" class="empty">Every open order is covered by batches or stock.</td></tr>'}</tbody></table></div>
-    <div class="card tbl-wrap" style="margin-top:16px"><div class="card-head"><div><h3>By order line</h3><p>Soonest needed first. “Open batch” opens Batch Card Tracker with the order filled in.</p></div></div><table class="tbl"><thead><tr><th>Needed by</th><th>Order</th><th>Customer</th><th>Item</th><th class="num">Ordered</th><th class="num">Covered</th><th class="num">To make</th><th></th></tr></thead><tbody>
-      ${todo.map(z => { const due = z.l.Required_By || z.o.Required_By; const late = due && num(due) < today0();
+    <div class="card tbl-wrap" style="margin-top:16px"><div class="card-head"><div><h3>By order line</h3><p>Soonest needed first. “Open batch” opens Batch Card Tracker with the order filled in.</p></div></div><table class="tbl"><thead><tr>${thSort('planLine', 'due', 'Needed by')}${thSort('planLine', 'order', 'Order')}${thSort('planLine', 'cust', 'Customer')}${thSort('planLine', 'item', 'Item')}${thSort('planLine', 'qty', 'Ordered', 'num')}${thSort('planLine', 'covered', 'Covered', 'num')}${thSort('planLine', 'make', 'To make', 'num')}<th></th></tr></thead><tbody>
+      ${todoS.map(z => { const due = z.l.Required_By || z.o.Required_By; const late = due && num(due) < today0();
         return `<tr><td>${due ? `<span style="${late ? 'color:var(--bad-ink);font-weight:600' : ''}">${day(due)}</span>` : '—'}</td><td><a href="#/order/${encodeURIComponent(z.o.Order_No)}" class="mono">${esc(z.o.Order_No)}</a>${z.o.Priority === 'Urgent' ? ' <span class="badge b-bad">Urgent</span>' : ''}</td><td>${esc(z.o.Customer_Name)}</td>
           <td><b class="mono">${esc(z.l.FG_Code)}</b></td><td class="num">${fmtNum(z.l.Qty)}</td><td class="num">${fmtNum(num(z.l.Qty) - z.x.toMake)}</td><td class="num"><b>${fmtNum(z.x.toMake)}</b></td>
           <td><a class="btn btn-ghost btn-sm" href="${BCT_URL}#/new?line=${encodeURIComponent(z.l.Line_ID)}" target="_blank" rel="noopener">${ico('plus')}Open batch</a></td></tr>`; }).join('') || '<tr><td colspan="8" class="empty">Nothing to plan.</td></tr>'}</tbody></table></div>
-    <div class="card tbl-wrap" style="margin-top:16px"><div class="card-head"><div><h3>Batches in production</h3><p>From Batch Card Tracker</p></div></div><table class="tbl"><thead><tr><th>Batch</th><th>Item</th><th>For</th><th class="num">Qty</th><th>Where</th></tr></thead><tbody>
+    <div class="card tbl-wrap" style="margin-top:16px"><div class="card-head"><div><h3>Batches in production</h3><p>From Batch Card Tracker</p></div></div><table class="tbl"><thead><tr>${thSort('planProd', 'batch', 'Batch')}${thSort('planProd', 'item', 'Item')}${thSort('planProd', 'for', 'For')}${thSort('planProd', 'qty', 'Qty', 'num')}${thSort('planProd', 'where', 'Where')}</tr></thead><tbody>
       ${inProd.map(b => `<tr><td>${bctLink(b.Batch_No)}</td><td><span class="mono">${esc(b.FG_Code || b.Part_Code)}</span></td><td>${b.Order_No ? `<a href="#/order/${encodeURIComponent(b.Order_No)}" class="mono">${esc(b.Order_No)}</a>` : '<span class="muted">Stock</span>'}</td>
         <td class="num">${fmtNum(b.Audited ? b.Final_Good : b.Good_Qty)}</td><td>${b.Audited ? '<span class="badge b-ok">Waiting for stores</span>' : b.On_Hold ? '<span class="badge b-bad">On hold</span>' : 'Stage ' + Math.min(8, Math.floor(num(b.Step) / 2) + 1) + ' of 8'}</td></tr>`).join('') || '<tr><td colspan="5" class="empty">No batches in production.</td></tr>'}</tbody></table></div>`;
 }
@@ -2139,18 +2282,22 @@ function renderReceive() {
   const segs = [['waiting', 'Waiting', wait.length], ['stores', 'In stores', pool.length], ['history', 'Received', S.D.receipts.length]];
   let body;
   if (v.receiveFilter === 'stores') {
-    body = pool.length ? `<div class="card tbl-wrap"><table class="tbl"><thead><tr><th>Batch</th><th>Item</th><th class="num">Left</th><th>Serials left</th><th>For</th><th>Received</th><th></th></tr></thead><tbody>${pool.sort((a, b) => String(a.r.FG_Code).localeCompare(String(b.r.FG_Code)) || num(a.r.Received_At) - num(b.r.Received_At)).map(p =>
+    body = pool.length ? `<div class="card tbl-wrap"><table class="tbl"><thead><tr>${thSort('stores', 'batch', 'Batch')}${thSort('stores', 'item', 'Item')}${thSort('stores', 'left', 'Left', 'num')}${thSort('stores', 'serials', 'Serials left')}${thSort('stores', 'for', 'For')}${thSort('stores', 'received', 'Received')}<th></th></tr></thead><tbody>${sortRows('stores', pool.sort((a, b) => String(a.r.FG_Code).localeCompare(String(b.r.FG_Code)) || num(a.r.Received_At) - num(b.r.Received_At)),
+      (p, k) => ({ batch: p.r.Batch_No, item: p.r.FG_Code, left: p.left, serials: p.r.Serial_From ? serialAt(p.r.Serial_From, p.used) : '', for: p.r.Order_No || 'Stock', received: num(p.r.Received_At) }[k])).map(p =>
       `<tr><td>${bctLink(p.r.Batch_No)}</td><td><b class="mono">${esc(p.r.FG_Code)}</b><small class="muted" style="display:block">${esc(p.r.Product_Name)}</small></td><td class="num"><b>${fmtNum(p.left)}</b> <small class="muted">of ${fmtNum(p.r.Qty)}</small></td>
         <td class="serials">${p.r.Serial_From ? esc(serialAt(p.r.Serial_From, p.used)) + '–' + esc(p.r.Serial_To) : '—'}</td><td>${p.r.Order_No ? `<a href="#/order/${encodeURIComponent(p.r.Order_No)}" class="mono">${esc(p.r.Order_No)}</a>` : '<span class="muted">Stock</span>'}</td><td>${day(p.r.Received_At)}</td>
         <td style="white-space:nowrap">${can.receive || can.dispatch ? `<button class="btn btn-ghost btn-sm" data-act="relink" data-r="${esc(p.r.Receipt_ID)}">For…</button>` : ''}${can.cancel && !p.used ? `<button class="btn btn-ghost btn-sm" data-act="undo-receipt" data-r="${esc(p.r.Receipt_ID)}" title="Undo">${ico('undo')}</button>` : ''}</td></tr>`).join('')}</tbody></table></div>`
       : '<div class="card empty"><div class="big">📦</div>Nothing in stores from received batches.</div>';
   } else if (v.receiveFilter === 'history') {
-    const list = S.D.receipts.slice().sort((a, b) => num(b.Received_At) - num(a.Received_At)).slice(0, 300);
-    body = `<div class="card tbl-wrap"><table class="tbl"><thead><tr><th>Receipt</th><th>Batch</th><th>Item</th><th class="num">Qty</th><th>Serials</th><th>For</th><th>By</th><th>When</th><th>Stock entry</th></tr></thead><tbody>${list.map(r =>
+    const list = sortRows('received', S.D.receipts.slice().sort((a, b) => num(b.Received_At) - num(a.Received_At)).slice(0, 300),
+      (r, k) => ({ id: r.Receipt_ID, batch: r.Batch_No, item: r.FG_Code, qty: num(r.Qty), serials: r.Serial_From, for: r.Order_No || 'Stock', by: nameOf(r.Received_By), when: num(r.Received_At),
+                   entry: r.Status !== 'Received' ? 'Undone' : r.Stock_Txn || (r.Already_In_Stock === 'Yes' ? 'Already in stock ' + (r.Linked_Txn || '') : ' Book') }[k]));
+    body = `<div class="card tbl-wrap"><table class="tbl"><thead><tr>${thSort('received', 'id', 'Receipt')}${thSort('received', 'batch', 'Batch')}${thSort('received', 'item', 'Item')}${thSort('received', 'qty', 'Qty', 'num')}${thSort('received', 'serials', 'Serials')}${thSort('received', 'for', 'For')}${thSort('received', 'by', 'By')}${thSort('received', 'when', 'When')}${thSort('received', 'entry', 'Stock entry')}</tr></thead><tbody>${list.map(r =>
       `<tr style="${r.Status !== 'Received' ? 'opacity:.55' : ''}"><td class="mono">${esc(r.Receipt_ID)}</td><td>${bctLink(r.Batch_No)}</td><td class="mono">${esc(r.FG_Code)}</td><td class="num">${fmtNum(r.Qty)}</td><td class="serials">${esc(r.Serial_From ? r.Serial_From + '–' + r.Serial_To : '')}</td>
         <td>${esc(r.Order_No || 'Stock')}</td><td>${esc(nameOf(r.Received_By))}</td><td>${dt(r.Received_At)}</td><td>${r.Status !== 'Received' ? '<span class="badge b-muted">Undone</span> ' + esc(r.Undo_Reason || '') : r.Stock_Txn ? '<span class="mono">' + esc(r.Stock_Txn) + '</span>' : r.Already_In_Stock === 'Yes' ? `<span class="badge b-muted" title="${esc(r.Remarks || '')}">Already in stock</span>${r.Linked_Txn ? ' <span class="mono">' + esc(r.Linked_Txn) + '</span>' : ''}` : `<button class="btn btn-soft-bad btn-sm" data-act="post-receipt" data-r="${esc(r.Receipt_ID)}">Book into stock</button>`}</td></tr>`).join('') || '<tr><td colspan="9" class="empty">Nothing received yet.</td></tr>'}</tbody></table></div>`;
   } else {
-    body = wait.length ? `<div class="card tbl-wrap"><table class="tbl"><thead><tr><th>Batch</th><th>Item</th><th class="num">Passed Final Audit</th><th>Serials</th><th class="num">Boxes</th><th>For</th><th>Finished</th><th></th></tr></thead><tbody>${wait.map(b =>
+    const waitS = sortRows('waiting', wait, (b, k) => ({ batch: b.Batch_No, item: b.FG_Code || b.Part_Code, passed: num(b.Final_Good), serials: b.Serial_From, boxes: b.Boxes === '' ? '' : num(b.Boxes), for: b.Order_No || 'Stock', finished: num(b.Done_At) }[k]));
+    body = wait.length ? `<div class="card tbl-wrap"><table class="tbl"><thead><tr>${thSort('waiting', 'batch', 'Batch')}${thSort('waiting', 'item', 'Item')}${thSort('waiting', 'passed', 'Passed Final Audit', 'num')}${thSort('waiting', 'serials', 'Serials')}${thSort('waiting', 'boxes', 'Boxes', 'num')}${thSort('waiting', 'for', 'For')}${thSort('waiting', 'finished', 'Finished')}<th></th></tr></thead><tbody>${waitS.map(b =>
       `<tr><td>${bctLink(b.Batch_No)}</td><td><b class="mono">${esc(b.FG_Code || b.Part_Code)}</b><small class="muted" style="display:block">${esc(b.Product_Name)}</small>${!b.FG_Code ? '<small style="color:var(--bad-ink);display:block">No Stock FG code on this product</small>' : ''}</td>
         <td class="num"><b>${fmtNum(b.Final_Good)}</b></td><td class="serials">${esc(b.Serial_From ? b.Serial_From + '–' + b.Serial_To : '—')}</td><td class="num">${fmtNum(b.Boxes)}</td>
         <td>${b.Order_No ? `<a href="#/order/${encodeURIComponent(b.Order_No)}" class="mono">${esc(b.Order_No)}</a>` : '<span class="muted">Stock</span>'}</td><td>${b.Done_At ? ago(b.Done_At) : ''}</td>
@@ -2174,11 +2321,13 @@ function renderDispatches() {
   const v = S.view, m0 = new Date(); m0.setDate(1); m0.setHours(0, 0, 0, 0);
   const all = S.D.dispatches.slice().sort((a, b) => num(b.Dispatch_Date) - num(a.Dispatch_Date) || String(b.Dispatch_No).localeCompare(String(a.Dispatch_No)));
   const segs = [['month', 'This month', all.filter(d => num(d.Dispatch_Date) >= m0.getTime()).length], ['all', 'All', all.length], ['cancelled', 'Cancelled', all.filter(d => d.Status === 'Cancelled').length]];
-  const list = all.filter(d => v.dispatchFilter === 'all' ? true : v.dispatchFilter === 'cancelled' ? d.Status === 'Cancelled' : num(d.Dispatch_Date) >= m0.getTime());
+  const dStatus = (d) => d.Status === 'Cancelled' ? 'Cancelled' : unbooked(d) ? 'Not booked out' : 'Dispatched';
+  const list = sortRows('disp', all.filter(d => v.dispatchFilter === 'all' ? true : v.dispatchFilter === 'cancelled' ? d.Status === 'Cancelled' : num(d.Dispatch_Date) >= m0.getTime()),
+    (d, k) => ({ no: d.Dispatch_No, date: num(d.Dispatch_Date), cust: d.Customer_Name, order: d.Order_No, inv: d.Invoice_No, qty: dispQty(d), value: dispValue(d) || '', veh: [d.Vehicle_No, d.LR_No].filter(Boolean).join(' '), status: dStatus(d) }[k]));
   const ready = S.D.orders.filter(o => { const s = orderState(o); return s.open && s.t.stores > 0; });
   return `<div class="page-head"><div><p style="margin:0">${plural(list.length, 'dispatch', 'dispatches')} shown${ready.length ? ' · ' + plural(ready.length, 'order') + ' with goods in stores' : ''}</p></div>${S.D.can.dispatch ? `<button class="btn btn-primary" data-act="new-dispatch">${ico('truck')}New dispatch</button>` : ''}</div>
     <div class="toolbar"><div class="seg">${segs.map(s => `<button class="${v.dispatchFilter === s[0] ? 'on' : ''}" data-act="dfilter" data-v="${s[0]}">${s[1]} <span class="faint">${s[2]}</span></button>`).join('')}</div></div>
-    ${list.length ? `<div class="card tbl-wrap"><table class="tbl"><thead><tr><th>Dispatch</th><th>Date</th><th>Customer</th><th>Order</th><th>Invoice</th><th class="num">Qty</th>${seesRates() ? '<th class="num">Value</th>' : ''}<th>Vehicle / LR</th><th>Status</th></tr></thead><tbody>${list.map(d =>
+    ${list.length ? `<div class="card tbl-wrap"><table class="tbl"><thead><tr>${thSort('disp', 'no', 'Dispatch')}${thSort('disp', 'date', 'Date')}${thSort('disp', 'cust', 'Customer')}${thSort('disp', 'order', 'Order')}${thSort('disp', 'inv', 'Invoice')}${thSort('disp', 'qty', 'Qty', 'num')}${seesRates() ? thSort('disp', 'value', 'Value', 'num') : ''}${thSort('disp', 'veh', 'Vehicle / LR')}${thSort('disp', 'status', 'Status')}</tr></thead><tbody>${list.map(d =>
       `<tr class="click" data-act="open-dispatch" data-d="${esc(d.Dispatch_No)}"><td class="mono"><b>${esc(d.Dispatch_No)}</b></td><td>${day(d.Dispatch_Date)}</td><td>${esc(d.Customer_Name)}</td><td class="mono">${esc(d.Order_No || '—')}</td><td>${esc(d.Invoice_No || '')}</td>
         <td class="num">${fmtNum(dispQty(d))}</td>${seesRates() ? `<td class="num">${dispValue(d) ? money(dispValue(d)) : '—'}</td>` : ''}<td>${esc([d.Vehicle_No, d.LR_No].filter(Boolean).join(' · '))}</td>
         <td>${d.Status === 'Cancelled' ? '<span class="badge b-muted">Cancelled</span>' : unbooked(d) ? '<span class="badge b-bad">Not booked out</span>' : '<span class="badge b-ok">Dispatched</span>'}</td></tr>`).join('')}</tbody></table></div>`
@@ -2186,7 +2335,7 @@ function renderDispatches() {
 }
 ACT.dfilter = (el) => { S.view.dispatchFilter = el.dataset.v; render(); };
 ACT['open-dispatch'] = (el) => go('#/dispatch/' + encodeURIComponent(el.dataset.d));
-ACT['new-dispatch'] = () => withFresh(() => openDispatchForm({}));
+ACT['new-dispatch'] = (el) => withFresh(el, () => openDispatchForm({}), 'Getting the latest stock\u2026');
 
 function renderDispatch(r) {
   const d = S.by.disp[r.id];
@@ -2217,7 +2366,7 @@ function renderCustomers() {
   const can = S.D.can.customers || S.D.can.orders;
   return `<div class="page-head"><div><p style="margin:0">${plural(list.length, 'customer')}</p></div>${can ? `<button class="btn btn-primary" data-act="new-customer">${ico('plus')}New customer</button>` : ''}</div>
     <div class="toolbar"><input class="input" id="custSearch" placeholder="Filter by name, GSTIN or city" value="${esc(S.view.custSearch || '')}" style="max-width:320px"></div>
-    <div class="card tbl-wrap"><table class="tbl"><thead><tr><th>Customer</th><th>GSTIN</th><th>City / State</th><th>Contact</th><th class="num">Open orders</th><th></th></tr></thead><tbody>${list.map(c =>
+    <div class="card tbl-wrap"><table class="tbl"><thead><tr>${thSort('cust', 'name', 'Customer')}${thSort('cust', 'gstin', 'GSTIN')}${thSort('cust', 'city', 'City / State')}${thSort('cust', 'contact', 'Contact')}${thSort('cust', 'open', 'Open orders', 'num')}<th></th></tr></thead><tbody>${sortRows('cust', list, (c, k) => ({ name: c.Name, gstin: c.GSTIN, city: [c.Bill_City, c.Bill_State].filter(Boolean).join(', '), contact: [c.Contact_Person, c.Phone].filter(Boolean).join(' '), open: ordersOf(c.Customer_ID).filter(isOpen).length }[k])).map(c =>
       `<tr style="${c.Active === false ? 'opacity:.5' : ''}"><td><b>${esc(c.Name)}</b><small class="muted" style="display:block">${esc(c.Customer_ID)}${c.Payment_Terms ? ' · ' + esc(c.Payment_Terms) : ''}</small></td><td class="mono">${esc(c.GSTIN || '—')}</td><td>${esc([c.Bill_City, c.Bill_State].filter(Boolean).join(', '))}</td>
         <td>${esc([c.Contact_Person, c.Phone].filter(Boolean).join(' · '))}</td><td class="num">${ordersOf(c.Customer_ID).filter(isOpen).length}</td><td>${can ? `<button class="btn btn-ghost btn-sm" data-act="edit-customer" data-c="${esc(c.Customer_ID)}">${ico('edit')}</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="6" class="empty">No customers yet.</td></tr>'}</tbody></table></div>`;
 }
@@ -2288,6 +2437,9 @@ function searchMatches(q) {
   S.D.orders.forEach(o => { if ([o.Order_No, o.Customer_Name, o.Customer_PO].join(' ').toLowerCase().indexOf(q) > -1) out.push({ hash: '#/order/' + encodeURIComponent(o.Order_No), title: o.Order_No, sub: o.Customer_Name + (o.Customer_PO ? ' · PO ' + o.Customer_PO : ''), tag: 'Order' }); });
   S.D.dispatches.forEach(d => { if ([d.Dispatch_No, d.Customer_Name, d.Invoice_No, d.Vehicle_No, d.LR_No].join(' ').toLowerCase().indexOf(q) > -1) out.push({ hash: '#/dispatch/' + encodeURIComponent(d.Dispatch_No), title: d.Dispatch_No, sub: d.Customer_Name + (d.Invoice_No ? ' · ' + d.Invoice_No : ''), tag: 'Dispatch' }); });
   S.D.customers.forEach(c => { if ([c.Name, c.GSTIN].join(' ').toLowerCase().indexOf(q) > -1) out.push({ hash: '#/customers', title: c.Name, sub: c.GSTIN || c.Bill_City || '', tag: 'Customer' }); });
+  // A product: every order that has it (4.3.0).
+  productsInOrders().filter(p => (p.code + ' ' + p.name).toLowerCase().indexOf(q) > -1).slice(0, 5).forEach(p => out.splice(Math.min(out.length, 3), 0,
+    { hash: '#/orders?product=' + encodeURIComponent(p.code), title: p.code, sub: (p.name ? p.name + ' · ' : '') + plural(p.orders, 'order') + (p.open ? ', ' + p.open + ' open' : ''), tag: 'Product' }));
   if (parseSerial(q) || S.by.batch[U(q)]) out.unshift({ hash: '#/trace?' + encodeURIComponent(q.toUpperCase()), title: q.toUpperCase(), sub: 'Trace this serial number or batch', tag: 'Trace' });
   return out.slice(0, 12);
 }
@@ -2350,6 +2502,7 @@ function wire() {
   $('#searchPop').addEventListener('click', e => { const b = e.target.closest('[data-h]'); if (b) { go(b.dataset.h); si.value = ''; renderSearch(); } });
   document.addEventListener('click', e => { if (!e.target.closest('#searchBox')) $('#searchPop').classList.add('hidden'); });
   document.addEventListener('keydown', e => {
+    if ((e.key === 'Enter' || e.key === ' ') && e.target.matches && e.target.matches('th[data-act="sort"]')) { e.preventDefault(); ACT.sort(e.target); return; }
     if (e.key === '/' && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)) { e.preventDefault(); si.focus(); }
     if (e.key === 'Escape') { const l = topLayer(); if (l && !(l._isForm && l._isForm())) { if (l._close) l._close(); else l.remove(); } }
   });
@@ -2477,7 +2630,12 @@ function openCustomerForm(c, then) {
     if (!p.Name) { err.textContent = 'Enter the customer’s name.'; return; }
     if (p.GSTIN && !GSTIN_RE.test(p.GSTIN)) { err.textContent = 'The GSTIN doesn’t look right (15 characters, like 24ABCDE1234F1Z5).'; return; }
     const done = btnBusy(e.currentTarget);
-    try { const d = await api('saveCustomer', { customer: p }); m.close(); await refresh(true); toast('Saved ' + d.customer.Name + '.', 'ok'); if (then) then(d.customer); }
+    try {
+      const d = await api('saveCustomer', { customer: p });
+      upsertLocal('customers', d.customer, 'Customer_ID'); savedLocal();      // on the list at once
+      m.close(); toast('Saved ' + d.customer.Name + '.', 'ok'); if (then) then(d.customer);
+      refresh(true);
+    }
     catch (x) { err.textContent = x.message; } finally { done(); }
   });
 }
@@ -2562,7 +2720,8 @@ function openOrderForm(o) {
   const nc = $('#ofNewCust', m.el);
   if (nc) nc.addEventListener('click', () => openCustomerForm(null, (c) => {
     const sel = $('#ofCust', m.el); if (!sel) return;
-    sel.insertAdjacentHTML('beforeend', `<option value="${esc(c.Customer_ID)}">${esc(c.Name)}</option>`); sel.value = c.Customer_ID; showCust();
+    if (!Array.from(sel.options).some(op => op.value === c.Customer_ID)) sel.insertAdjacentHTML('beforeend', `<option value="${esc(c.Customer_ID)}">${esc(c.Name)}${c.Bill_City ? ' · ' + esc(c.Bill_City) : ''}</option>`);
+    sel.value = c.Customer_ID; sel.dispatchEvent(new Event('change', { bubbles: true })); showCust();
   }));
   if (!edit) setTimeout(() => $('#ofCust', m.el).focus(), 40);
   const txn = uuid();
@@ -2580,9 +2739,12 @@ function openOrderForm(o) {
     const done = btnBusy(e.currentTarget);
     try {
       const d = await api('saveOrder', { order, lines: lines.map(x => Object.assign(x, { FG_Code: S.by.fg[U(x.FG_Code)].code })), clientTxnId: edit ? undefined : txn });
-      m.close(); await refresh(true);
+      // The order and its lines on screen at once; the refresh brings the rest.
+      upsertLocal('orders', d.order, 'Order_No');
+      if (d.lines) { S.D.lines = S.D.lines.filter(l => l.Order_No !== d.order.Order_No).concat(d.lines); }
+      m.close(); go('#/order/' + encodeURIComponent(d.order.Order_No)); savedLocal();
       toast((edit ? 'Saved ' : 'Order ') + d.order.Order_No + '.', 'ok');
-      go('#/order/' + encodeURIComponent(d.order.Order_No));
+      refresh(true);
     } catch (x) { err.textContent = x.message; } finally { done(); }
   });
 }
@@ -2594,7 +2756,16 @@ function lineOptions(code, cur, withStock) {
   const lines = S.D.orders.filter(isOpen).sort((a, b) => azCmp(a.Order_No, b.Order_No)).flatMap(o => openLines(o.Order_No).filter(l => U(l.FG_Code) === U(code)).map(l => ({ l, o })));
   return (withStock ? `<option value="">Stock (no order)</option>` : '') + lines.map(z => `<option value="${esc(z.l.Line_ID)}" ${z.l.Line_ID === cur ? 'selected' : ''}>${esc(z.o.Order_No)} · ${esc(z.o.Customer_Name)} · ${fmtNum(S.by.use[z.l.Line_ID].left)} to dispatch</option>`).join('');
 }
-ACT.receive = (el) => withFresh(() => openReceiveForm(el.dataset.b));
+// Receive opens at once (4.3.0): it used to wait for a full refresh with
+// nothing to show. The latest figures follow behind it; if someone else has
+// received the batch meanwhile the form says so, and the server refuses a
+// second receipt anyway.
+ACT.receive = (el) => {
+  openReceiveForm(el.dataset.b);
+  if (Date.now() - S.lastSync < 30000) return;
+  topLoad(true);
+  refresh(true).finally(() => { topLoad(false); if (S.onFresh) S.onFresh(); });
+};
 function openReceiveForm(batchNo) {
   const b = S.by.batch[U(batchNo)];
   if (!b) return;
@@ -2657,6 +2828,18 @@ function openReceiveForm(batchNo) {
   $$('input[name="rcHow"]', m.el).forEach(r => r.addEventListener('change', check));
   if (!b.FG_Code) $('#rcItem', m.el).addEventListener('change', () => { $('#rcFor', m.el).innerHTML = lineOptions(item() ? item().code : '', b.Line_ID, true); check(); });
   check();
+  let forTouched = false;
+  $('#rcFor', m.el).addEventListener('change', () => { forTouched = true; });
+  S.onFresh = () => {
+    S.onFresh = null;
+    if (!document.body.contains(m.el)) return;
+    const rc = S.by.receiptOfBatch[U(b.Batch_No)];
+    if (rc) {
+      $('#rcErr', m.el).innerHTML = esc(b.Batch_No) + ' was received just now by ' + esc(nameOf(rc.Received_By)) + ' (' + esc(rc.Receipt_ID) + '). Nothing more to do here.';
+      $('#rcSave', m.el).disabled = true; return;
+    }
+    if (!forTouched) { const sel = $('#rcFor', m.el), keep = sel.value; sel.innerHTML = lineOptions(item() ? item().code : b.FG_Code, b.Line_ID, true); if (Array.from(sel.options).some(o => o.value === keep)) sel.value = keep; }
+  };
   const txn = uuid();
   $('#rcSave', m.el).addEventListener('click', async (e) => {
     const err = $('#rcErr', m.el); err.textContent = '';
