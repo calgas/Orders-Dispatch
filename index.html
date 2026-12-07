@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
-<meta name="app-version" content="4.2.0">
+<meta name="app-version" content="4.2.1">
 <meta name="theme-color" content="#15181d">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
@@ -1255,7 +1255,7 @@ var CalgasFiles = (function () {
    app opens at once next time and refreshes behind what is on screen.
    ========================================================================= */
 
-const APP_VERSION = '4.2.0';
+const APP_VERSION = '4.2.1';
 const OD_API_URL = 'https://script.google.com/macros/s/AKfycbx_STLX2W1VDwOsxv3UpdpbPitg2ICXHXtbItWEvesmoQsuBdKO9Eg6KHwSoIZlPeO0CA/exec';
 const STOCK_API_URL = 'https://script.google.com/macros/s/AKfycbzs_aW0G-NvVvs-_Yk41d4esq1lkKVBTzQEQTrbbIKe7kQfoYdXD3cuhd6Wt2UQ6MU0/exec';
 const APP_URL = 'https://calgas.github.io/Orders-Dispatch/';
@@ -1827,6 +1827,13 @@ function buildIndex() {
   by.alloc = group(D.alloc, 'Dispatch_No');
   by.receipt = {}; by.receiptOfBatch = {};
   D.receipts.forEach(r => { by.receipt[r.Receipt_ID] = r; if (r.Status === 'Received') by.receiptOfBatch[U(r.Batch_No)] = r; });
+  // Once Stores has received a batch, its receipt says which order it is for
+  // (Stores → For…), whatever was picked in Batch Card Tracker before.
+  D.batches.forEach(b => {
+    if (b._bctLine === undefined) { b._bctLine = b.Line_ID || ''; b._bctOrder = b.Order_No || ''; }
+    const rc = by.receiptOfBatch[U(b.Batch_No)];
+    b.Line_ID = rc ? rc.Line_ID || '' : b._bctLine; b.Order_No = rc ? rc.Order_No || '' : b._bctOrder;
+  });
   by.used = {};
   D.alloc.forEach(a => { if (a.Status === 'Active') by.used[a.Receipt_ID] = (by.used[a.Receipt_ID] || 0) + num(a.Qty); });
   const u = by.use = {};
@@ -2694,7 +2701,11 @@ ACT.relink = (el) => {
      <div class="modal-foot"><button class="btn btn-ghost" data-close>Cancel</button><button class="btn btn-primary" id="rlSave">Save</button></div>`);
   $('#rlSave', m.el).addEventListener('click', async (e) => {
     const done = btnBusy(e.currentTarget);
-    try { await api('relinkReceipt', { receiptId: r.Receipt_ID, lineId: $('#rlFor', m.el).value }); m.close(); await refresh(true); toast('Saved.', 'ok'); }
+    try {
+      const d = await api('relinkReceipt', { receiptId: r.Receipt_ID, lineId: $('#rlFor', m.el).value });
+      m.close(); await refresh(true);
+      toast(r.Batch_No + (d.receipt.Order_No ? ' is now for ' + d.receipt.Order_No + '. It shows under that order and is dispatched to it first.' : ' is now for stock.'), 'ok');
+    }
     catch (x) { $('#rlErr', m.el).textContent = x.message; } finally { done(); }
   });
 };
