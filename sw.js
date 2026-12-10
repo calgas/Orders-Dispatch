@@ -27,13 +27,13 @@
 // 27 Nov 2026, with a prefix of its own; the old address's caches are left
 // to the old address.
 const CACHE_PREFIX = 'orders-dispatch-shell-';
-const CACHE_VERSION = CACHE_PREFIX + 'v8';
+const CACHE_VERSION = CACHE_PREFIX + 'v9';
 const APP_SHELL = [
   './',
   './index.html',
   './manifest.json',
-  'https://calgas.github.io/Stock-Management/logo/icon-192.png',
-  'https://calgas.github.io/Stock-Management/logo/icon-512.png'
+  './icons/icon-192.png',
+  './icons/icon-512.png'
 ];
 
 self.addEventListener('install', (e) => {
