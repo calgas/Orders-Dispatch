@@ -1,6 +1,6 @@
 {
-  "name": "CALGAS Orders & Dispatch",
-  "short_name": "Dispatch",
+  "name": "Orders & Dispatch",
+  "short_name": "Orders",
   "description": "Customer orders, stores receipts of finished batches, and dispatches with a printable delivery note.",
   "start_url": "./index.html",
   "scope": "./",
