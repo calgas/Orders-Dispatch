@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
-<meta name="app-version" content="4.5.0">
+<meta name="app-version" content="4.6.0">
 <meta name="theme-color" content="#15181d">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
@@ -1934,7 +1934,7 @@ function cxText(html) { return String(html || '').replace(/<br\s*\/?>/gi, ', ').
    app opens at once next time and refreshes behind what is on screen.
    ========================================================================= */
 
-const APP_VERSION = '4.5.0';
+const APP_VERSION = '4.6.0';
 const OD_API_URL = 'https://script.google.com/macros/s/AKfycbx_STLX2W1VDwOsxv3UpdpbPitg2ICXHXtbItWEvesmoQsuBdKO9Eg6KHwSoIZlPeO0CA/exec';
 const STOCK_API_URL = 'https://script.google.com/macros/s/AKfycbzs_aW0G-NvVvs-_Yk41d4esq1lkKVBTzQEQTrbbIKe7kQfoYdXD3cuhd6Wt2UQ6MU0/exec';
 const APP_URL = 'https://calgas.github.io/Orders-Dispatch/';
@@ -2560,14 +2560,20 @@ function buildIndex() {
   by.disp = {}; D.dispatches.forEach(d => { by.disp[d.Dispatch_No] = d; });
   by.dlines = group(D.dlines, 'Dispatch_No');
   by.alloc = group(D.alloc, 'Dispatch_No');
-  by.receipt = {}; by.receiptOfBatch = {};
-  D.receipts.forEach(r => { by.receipt[r.Receipt_ID] = r; if (r.Status === 'Received') by.receiptOfBatch[U(r.Batch_No)] = r; });
+  by.receipt = {}; by.receiptOfBatch = {}; by.receivedOfBatch = {};
+  // A batch made day by day comes to Stores in parts (4.6.0): its receipts add up.
+  D.receipts.forEach(r => { by.receipt[r.Receipt_ID] = r; if (r.Status === 'Received') { by.receiptOfBatch[U(r.Batch_No)] = r; by.receivedOfBatch[U(r.Batch_No)] = (by.receivedOfBatch[U(r.Batch_No)] || 0) + num(r.Qty); } });
   // Once Stores has received a batch, its receipt says which order it is for
   // (Stores → For…), whatever was picked in Batch Card Tracker before.
   D.batches.forEach(b => {
     if (b._bctLine === undefined) { b._bctLine = b.Line_ID || ''; b._bctOrder = b.Order_No || ''; }
     const rc = by.receiptOfBatch[U(b.Batch_No)];
     b.Line_ID = rc ? rc.Line_ID || '' : b._bctLine; b.Order_No = rc ? rc.Order_No || '' : b._bctOrder;
+    // Received so far, and what has passed Final Audit but isn't in stores yet.
+    b._got = by.receivedOfBatch[U(b.Batch_No)] || 0;
+    b._left = b.Audited ? Math.max(0, num(b.Final_Good) - b._got) : 0;
+    b._done = b.Audit_Done === undefined ? !!b.Audited : !!b.Audit_Done;
+    b._from = b.Serial_From && b._got ? serialAt(b.Serial_From, b._got) : b.Serial_From;
   });
   by.used = {};
   D.alloc.forEach(a => { if (a.Status === 'Active') by.used[a.Receipt_ID] = (by.used[a.Receipt_ID] || 0) + num(a.Qty); });
@@ -2577,7 +2583,7 @@ function buildIndex() {
   D.batches.forEach(b => {
     if (!b.Line_ID) return;
     at(b.Line_ID).batches.push(b);
-    if (!by.receiptOfBatch[U(b.Batch_No)]) at(b.Line_ID).inProd += num(b.Audited ? b.Final_Good : b.Good_Qty);
+    at(b.Line_ID).inProd += Math.max(0, (b._done ? num(b.Final_Good) : Math.max(num(b.Good_Qty), num(b.Final_Good))) - b._got);
   });
   D.receipts.forEach(r => {
     if (r.Status !== 'Received' || !r.Line_ID) return;
@@ -2628,7 +2634,12 @@ function badge(s) { return `<span class="badge ${s.cls}">${esc(s.label)}</span>$
 // A receipt still to be booked into FG stock: not undone, not booked, and not
 // one whose goods were booked by hand before (Already in stock).
 function needsBooking(r) { return r.Status === 'Received' && !r.Stock_Txn && r.Already_In_Stock !== 'Yes'; }
-function waitingBatches() { return S.D.batches.filter(b => b.Audited && !S.by.receiptOfBatch[U(b.Batch_No)]).sort((a, b) => num(a.Done_At) - num(b.Done_At)); }
+// Batches in production: what is still to come to Stores, and where.
+function prodQty(b) { return b._done ? b._left : Math.max(0, num(b.Good_Qty) - b._got); }
+function prodWhere(b) { return b._done ? 'Waiting for stores' : b.On_Hold ? 'On hold' : 'Stage ' + Math.min(8, Math.floor(num(b.Step) / 2) + 1) + ' of 8'; }
+function waitingBatches() { return S.D.batches.filter(b => b._left > 0).sort((a, b) => num(a.Done_At) - num(b.Done_At)); }
+// "60 of 100" while a batch comes to Stores in parts.
+function leftText(b) { return fmtNum(b._left) + (b._got || !b._done ? ' <span class="muted" style="font-weight:400">' + (b._got ? fmtNum(b._got) + ' in stores' : 'so far') + (b._done ? '' : ', still in production') + '</span>' : ''); }
 // What each receipt still has in stores.
 function storesPool() {
   return S.D.receipts.filter(r => r.Status === 'Received').map(r => ({ r, used: S.by.used[r.Receipt_ID] || 0, left: num(r.Qty) - (S.by.used[r.Receipt_ID] || 0) })).filter(x => x.left > 0);
@@ -2746,7 +2757,7 @@ function renderOverview() {
   const due = open.slice().sort((a, b) => (num(a.Required_By) || 9e15) - (num(b.Required_By) || 9e15)).slice(0, 8);
   const now = new Date();
   const rowO = (o) => { const s = orderState(o); return `<a class="row" href="#/order/${encodeURIComponent(o.Order_No)}" style="text-decoration:none;color:inherit"><div class="r-main"><b class="mono">${esc(o.Order_No)}</b> · ${esc(o.Customer_Name)}<small class="muted" style="display:block">${o.Required_By ? 'Needed by ' + day(o.Required_By) : 'No date'} · ${fmtNum(s.t.qty)} pcs</small></div><div class="r-side" style="display:flex;gap:8px;align-items:center">${progBar(s.t)}${badge(s)}</div></a>`; };
-  const rowB = (b) => `<div class="row"><div class="r-main">${bctLink(b.Batch_No)} · ${esc(b.Product_Name || b.Part_Code)}<small class="muted" style="display:block">${fmtNum(b.Final_Good)} passed Final Audit ${b.Done_At ? ago(b.Done_At) : ''}${b.Order_No ? ' · for ' + esc(b.Order_No) : ' · for stock'}</small></div>${S.D.can.receive ? `<div class="r-side"><button class="btn btn-primary btn-sm" data-act="receive" data-b="${esc(b.Batch_No)}">${ico('store')}Receive</button></div>` : ''}</div>`;
+  const rowB = (b) => `<div class="row"><div class="r-main">${bctLink(b.Batch_No)} · ${esc(b.Product_Name || b.Part_Code)}<small class="muted" style="display:block">${fmtNum(b._left)} passed Final Audit${b._got ? ' (' + fmtNum(b._got) + ' in stores already)' : ''}${b._done ? '' : ' so far'} ${b.Done_At ? ago(b.Done_At) : ''}${b.Order_No ? ' · for ' + esc(b.Order_No) : ' · for stock'}</small></div>${S.D.can.receive ? `<div class="r-side"><button class="btn btn-primary btn-sm" data-act="receive" data-b="${esc(b.Batch_No)}">${ico('store')}Receive</button></div>` : ''}</div>`;
   const recent = S.D.dispatches.slice().sort((a, b) => num(b.Created_At) - num(a.Created_At)).slice(0, 6);
   const rowD = (d) => `<a class="row" href="#/dispatch/${encodeURIComponent(d.Dispatch_No)}" style="text-decoration:none;color:inherit"><div class="r-main"><b class="mono">${esc(d.Dispatch_No)}</b> · ${esc(d.Customer_Name)}<small class="muted" style="display:block">${day(d.Dispatch_Date)} · ${fmtNum((S.by.dlines[d.Dispatch_No] || []).reduce((s, l) => s + num(l.Qty), 0))} pcs${d.Vehicle_No ? ' · ' + esc(d.Vehicle_No) : ''}</small></div><div class="r-side">${d.Status === 'Cancelled' ? '<span class="badge b-muted">Cancelled</span>' : '<span class="badge b-ok">Dispatched</span>'}</div></a>`;
   return `<div class="page-head"><div><h1 style="margin:0;font-size:24px">Good ${now.getHours() < 12 ? 'morning' : now.getHours() < 17 ? 'afternoon' : 'evening'}, ${esc((S.D.me.name || '').split(' ')[0])}</h1>
@@ -2754,7 +2765,7 @@ function renderOverview() {
     <div class="grid g-kpi">
       ${kpi('#/orders', 'Open orders', fmtNum(open.length), fmtNum(lines.reduce((t, l) => t + num(l.Qty), 0)) + ' pcs ordered', 'cart', late.length > 0)}
       ${kpi('#/plan', 'To make', fmtNum(make), 'pcs not yet in batches', 'plan', make > 0)}
-      ${kpi('#/receive', 'Waiting for stores', fmtNum(wait.length), plural(wait.reduce((t, b) => t + num(b.Final_Good), 0), 'pc') + ' passed Final Audit', 'store', wait.length > 0)}
+      ${kpi('#/receive', 'Waiting for stores', fmtNum(wait.length), plural(wait.reduce((t, b) => t + b._left, 0), 'pc') + ' passed Final Audit', 'store', wait.length > 0)}
       ${kpi('#/receive?stores', 'In stores', fmtNum(stores), 'pcs from received batches', 'box')}
       ${kpi('#/dispatch', 'Dispatched this month', fmtNum(monthQty), plural(monthD.length, 'dispatch', 'dispatches'), 'truck')}
     </div>
@@ -2886,7 +2897,7 @@ function renderOrder(r) {
   S.xl.olines = { no: o.Order_No, list: lines };
   const lineRows = lines.map(l => {
     const x = S.by.use[l.Line_ID];
-    const batches = x.batches.map(b => { const rc = S.by.receiptOfBatch[U(b.Batch_No)]; return `${bctLink(b.Batch_No)} <span class="muted">${rc ? 'in stores' : b.Audited ? 'passed FA' : b.Status === 'Open' ? 'stage ' + Math.ceil(num(b.Step) / 2 + 0.5) : b.Status}</span>`; }).join('<br>');
+    const batches = x.batches.map(b => { const rc = S.by.receiptOfBatch[U(b.Batch_No)]; return `${bctLink(b.Batch_No)} <span class="muted">${rc && !b._left && b._done ? 'in stores' : rc ? fmtNum(b._got) + ' in stores' : b.Audited ? 'passed FA' : b.Status === 'Open' ? 'stage ' + Math.ceil(num(b.Step) / 2 + 0.5) : b.Status}</span>`; }).join('<br>');
     return `<tr><td>${num(l.Line_No)}</td><td><b class="mono">${esc(l.FG_Code)}</b><small class="muted" style="display:block">${esc(l.Product_Name)}</small>${l.Remarks ? `<small style="display:block">${esc(l.Remarks)}</small>` : ''}<a class="linkish" style="font-size:12px;padding:0" href="${PL_URL}#/product/${encodeURIComponent(l.FG_Code)}" target="_blank" rel="noopener">BOM</a></td>
       <td class="num">${fmtNum(l.Qty)}</td>${seesRates() ? `<td class="num">${l.Rate !== '' && l.Rate !== undefined ? money(l.Rate) : '—'}</td>` : ''}<td>${batches || '<span class="muted">—</span>'}</td>
       <td class="num">${fmtNum(x.inProd)}</td><td class="num">${fmtNum(x.inStores)}${x.fromStock ? `<small class="muted" style="display:block">+${fmtNum(x.fromStock)} from stock</small>` : ''}</td><td class="num">${fmtNum(x.dispatched)}</td><td class="num"><b>${fmtNum(x.toMake)}</b></td>
@@ -2927,9 +2938,9 @@ function renderPlan() {
   const items = sortRows('planItem', Object.keys(byItem).map(k => byItem[k]).sort((a, b) => b.make - a.make),
     (i, k) => ({ item: i.code, make: i.make, orders: i.orders, spare: stockFree(i.code), fg: (S.by.fg[U(i.code)] || {}).balance }[k]));
   const todoS = sortRows('planLine', todo, (z, k) => ({ due: num(z.l.Required_By || z.o.Required_By) || '', order: z.o.Order_No, cust: z.o.Customer_Name, item: z.l.FG_Code, qty: num(z.l.Qty), covered: num(z.l.Qty) - z.x.toMake, make: z.x.toMake }[k]));
-  const where = (b) => b.Audited ? 99 : b.On_Hold ? -1 : num(b.Step);
-  const inProd = sortRows('planProd', S.D.batches.filter(b => b.Status === 'Open' || (b.Audited && !S.by.receiptOfBatch[U(b.Batch_No)])),
-    (b, k) => ({ batch: b.Batch_No, item: b.FG_Code || b.Part_Code, for: b.Order_No || 'Stock', qty: num(b.Audited ? b.Final_Good : b.Good_Qty), where: where(b) }[k]));
+  const where = (b) => b._done ? 99 : b.On_Hold ? -1 : num(b.Step);
+  const inProd = sortRows('planProd', S.D.batches.filter(b => b.Status === 'Open' || b._left > 0),
+    (b, k) => ({ batch: b.Batch_No, item: b.FG_Code || b.Part_Code, for: b.Order_No || 'Stock', qty: prodQty(b), where: where(b) }[k]));
   S.xl.plan = { items, lines: todoS, prod: inProd };
   return `<div class="page-head"><div><p style="margin:0">What is still to be put into batches, so every order can be dispatched.</p></div>${xlBtn('plan', { small: false, title: 'All three tables as sheets' })}</div>
     <div class="card tbl-wrap"><div class="card-head"><div><h3>By item</h3><p>Total still to make, across open orders</p></div>${xlBtn('plan-item')}</div><table class="tbl"><thead><tr>${thSort('planItem', 'item', 'Item')}${thSort('planItem', 'make', 'To make', 'num')}${thSort('planItem', 'orders', 'Orders', 'num')}${thSort('planItem', 'spare', 'Spare in stores (made for stock)', 'num')}${thSort('planItem', 'fg', 'FG stock (Stock Management)', 'num')}</tr></thead><tbody>
@@ -2941,7 +2952,7 @@ function renderPlan() {
           <td><a class="btn btn-ghost btn-sm" href="${BCT_URL}#/new?line=${encodeURIComponent(z.l.Line_ID)}" target="_blank" rel="noopener">${ico('plus')}Open batch</a></td></tr>`; }).join('') || '<tr><td colspan="8" class="empty">Nothing to plan.</td></tr>'}</tbody></table></div>
     <div class="card tbl-wrap" style="margin-top:16px"><div class="card-head"><div><h3>Batches in production</h3><p>From Batch Card Tracker</p></div>${xlBtn('plan-prod')}</div><table class="tbl"><thead><tr>${thSort('planProd', 'batch', 'Batch')}${thSort('planProd', 'item', 'Item')}${thSort('planProd', 'for', 'For')}${thSort('planProd', 'qty', 'Qty', 'num')}${thSort('planProd', 'where', 'Where')}</tr></thead><tbody>
       ${inProd.map(b => `<tr><td>${bctLink(b.Batch_No)}</td><td><span class="mono">${esc(b.FG_Code || b.Part_Code)}</span></td><td>${b.Order_No ? `<a href="#/order/${encodeURIComponent(b.Order_No)}" class="mono">${esc(b.Order_No)}</a>` : '<span class="muted">Stock</span>'}</td>
-        <td class="num">${fmtNum(b.Audited ? b.Final_Good : b.Good_Qty)}</td><td>${b.Audited ? '<span class="badge b-ok">Waiting for stores</span>' : b.On_Hold ? '<span class="badge b-bad">On hold</span>' : 'Stage ' + Math.min(8, Math.floor(num(b.Step) / 2) + 1) + ' of 8'}</td></tr>`).join('') || '<tr><td colspan="5" class="empty">No batches in production.</td></tr>'}</tbody></table></div>`;
+        <td class="num">${fmtNum(prodQty(b))}</td><td>${esc(prodWhere(b))}${b._left && !b._done ? ' <span class="badge b-ok">' + fmtNum(b._left) + ' waiting for stores</span>' : ''}</td></tr>`).join('') || '<tr><td colspan="5" class="empty">No batches in production.</td></tr>'}</tbody></table></div>`;
 }
 
 /* =========================================================================
@@ -2974,11 +2985,11 @@ function renderReceive() {
       `<tr style="${r.Status !== 'Received' ? 'opacity:.55' : ''}"><td class="mono">${esc(r.Receipt_ID)}</td><td>${bctLink(r.Batch_No)}</td><td class="mono">${esc(r.FG_Code)}</td><td class="num">${fmtNum(r.Qty)}</td><td class="serials">${esc(r.Serial_From ? r.Serial_From + '–' + r.Serial_To : '')}</td>
         <td>${esc(r.Order_No || 'Stock')}</td><td>${esc(nameOf(r.Received_By))}</td><td>${dt(r.Received_At)}</td><td>${r.Status !== 'Received' ? '<span class="badge b-muted">Undone</span> ' + esc(r.Undo_Reason || '') : r.Stock_Txn ? '<span class="mono">' + esc(r.Stock_Txn) + '</span>' : r.Already_In_Stock === 'Yes' ? `<span class="badge b-muted" title="${esc(r.Remarks || '')}">Already in stock</span>${r.Linked_Txn ? ' <span class="mono">' + esc(r.Linked_Txn) + '</span>' : ''}` : `<button class="btn btn-soft-bad btn-sm" data-act="post-receipt" data-r="${esc(r.Receipt_ID)}">Book into stock</button>`}</td></tr>`).join('') || '<tr><td colspan="9" class="empty">Nothing received yet.</td></tr>'}</tbody></table></div>`;
   } else {
-    const waitS = sortRows('waiting', wait, (b, k) => ({ batch: b.Batch_No, item: b.FG_Code || b.Part_Code, passed: num(b.Final_Good), serials: b.Serial_From, boxes: b.Boxes === '' ? '' : num(b.Boxes), for: b.Order_No || 'Stock', finished: num(b.Done_At) }[k]));
+    const waitS = sortRows('waiting', wait, (b, k) => ({ batch: b.Batch_No, item: b.FG_Code || b.Part_Code, passed: b._left, serials: b.Serial_From, boxes: b.Boxes === '' ? '' : num(b.Boxes), for: b.Order_No || 'Stock', finished: num(b.Done_At) }[k]));
     S.xl.stores = { waiting: waitS };
     body = wait.length ? `<div class="card tbl-wrap"><table class="tbl"><thead><tr>${thSort('waiting', 'batch', 'Batch')}${thSort('waiting', 'item', 'Item')}${thSort('waiting', 'passed', 'Passed Final Audit', 'num')}${thSort('waiting', 'serials', 'Serials')}${thSort('waiting', 'boxes', 'Boxes', 'num')}${thSort('waiting', 'for', 'For')}${thSort('waiting', 'finished', 'Finished')}<th></th></tr></thead><tbody>${waitS.map(b =>
       `<tr><td>${bctLink(b.Batch_No)}</td><td><b class="mono">${esc(b.FG_Code || b.Part_Code)}</b><small class="muted" style="display:block">${esc(b.Product_Name)}</small>${!b.FG_Code ? '<small style="color:var(--bad-ink);display:block">No Stock FG code on this product</small>' : ''}</td>
-        <td class="num"><b>${fmtNum(b.Final_Good)}</b></td><td class="serials">${esc(b.Serial_From ? b.Serial_From + '–' + b.Serial_To : '—')}</td><td class="num">${fmtNum(b.Boxes)}</td>
+        <td class="num"><b>${leftText(b)}</b></td><td class="serials">${esc(b._from ? b._from + '–' + (b._done ? b.Serial_To : serialAt(b._from, b._left - 1)) : '—')}</td><td class="num">${fmtNum(b.Boxes)}</td>
         <td>${b.Order_No ? `<a href="#/order/${encodeURIComponent(b.Order_No)}" class="mono">${esc(b.Order_No)}</a>` : '<span class="muted">Stock</span>'}</td><td>${b.Done_At ? ago(b.Done_At) : ''}</td>
         <td>${can.receive ? `<button class="btn btn-primary btn-sm" data-act="receive" data-b="${esc(b.Batch_No)}">${ico('store')}Receive</button>` : ''}</td></tr>`).join('')}</tbody></table></div>`
       : '<div class="card empty"><div class="big">✅</div>No finished batches are waiting.</div>';
@@ -3458,9 +3469,10 @@ function openReceiveForm(batchNo) {
   // A batch from before the apps (AppSheet) may have been booked into FG
   // stock by hand already: Stores says which, nothing is pre-picked.
   const older = /appsheet/i.test(b.Source || '');
-  const m = openModal(modalHead('Receive into stores', b.Batch_No, esc(b.Product_Name || b.Part_Code) + ' · passed Final Audit ' + (b.Done_At ? ago(b.Done_At) : '')) +
+  const m = openModal(modalHead('Receive into stores', b.Batch_No, esc(b.Product_Name || b.Part_Code) + (b._done ? ' · passed Final Audit ' + (b.Done_At ? ago(b.Done_At) : '') : ' · made day by day: part has passed Final Audit')) +
     `<div class="modal-body">
-      <div class="kv" style="margin-bottom:14px"><small>Passed Final Audit</small><div><b>${fmtNum(b.Final_Good)}</b>${b.Boxes ? ' in ' + plural(num(b.Boxes), 'box', 'boxes') : ''}</div>
+      <div class="kv" style="margin-bottom:14px"><small>Passed Final Audit</small><div><b>${fmtNum(b.Final_Good)}</b>${b._done ? '' : ' so far — still in production'}${b.Boxes ? ' in ' + plural(num(b.Boxes), 'box', 'boxes') : ''}</div>
+        ${b._got ? `<small>In stores already</small><div>${fmtNum(b._got)} · <b>${fmtNum(b._left)}</b> to receive</div>` : ''}
         <small>Batch card</small><div>${bctLink(b.Batch_No, 'Open in Batch Card Tracker')}</div></div>
       <div class="form-grid">
         <div class="field full"><label for="rcItem">FG item <span class="req">*</span>${b.FG_Code ? '<span class="af">Product’s Stock FG code</span>' : ''}</label>
@@ -3473,10 +3485,10 @@ function openReceiveForm(batchNo) {
           </div>
           ${older ? '<div class="note warn" style="margin-top:8px">Batch from the AppSheet app — check whether its goods were already booked into FG stock before choosing.</div>' : ''}</div>
         <div class="field full" id="rcEntriesBox" hidden><label>Which stock entry was it? <span class="muted" style="font-weight:400">(entries for this item not booked by the apps)</span></label><div id="rcEntries" class="rc-entries"></div></div>
-        <div class="field"><label for="rcQty">Quantity received <span class="req">*</span><span class="af">Final Audit</span></label><input id="rcQty" type="number" inputmode="numeric" min="1" step="1" value="${esc(b.Final_Good)}"></div>
+        <div class="field"><label for="rcQty">Quantity received <span class="req">*</span><span class="af">Final Audit</span></label><input id="rcQty" type="number" inputmode="numeric" min="1" step="1" max="${b._left}" value="${esc(b._left)}"></div>
         <div class="field"><label for="rcFor">For</label><select id="rcFor">${lineOptions(b.FG_Code, b.Line_ID, true)}</select></div>
-        <div class="field"><label for="rcFrom">Serial no. from${b.Serial_From ? '<span class="af">Testing &amp; Packing</span>' : ''}</label><input id="rcFrom" class="mono" style="text-transform:uppercase" value="${esc(b.Serial_From)}" maxlength="30"></div>
-        <div class="field"><label for="rcTo">Serial no. to</label><input id="rcTo" class="mono" style="text-transform:uppercase" value="${esc(b.Serial_To)}" maxlength="30"><div class="hint" id="rcSerialHint"></div></div>
+        <div class="field"><label for="rcFrom">Serial no. from${b.Serial_From ? '<span class="af">Testing &amp; Packing</span>' : ''}</label><input id="rcFrom" class="mono" style="text-transform:uppercase" value="${esc(b._from)}" maxlength="30"></div>
+        <div class="field"><label for="rcTo">Serial no. to</label><input id="rcTo" class="mono" style="text-transform:uppercase" value="${esc(b._from ? (b._done ? b.Serial_To : serialAt(b._from, b._left - 1)) : b.Serial_To)}" maxlength="30"><div class="hint" id="rcSerialHint"></div></div>
         <div class="field full"><label for="rcRemarks">Remarks <span class="muted" id="rcRemReq" style="font-weight:400"></span></label><input id="rcRemarks" maxlength="300"></div>
       </div><div class="form-error" id="rcErr"></div></div>
     <div class="modal-foot"><button class="btn btn-ghost" data-close>Cancel</button><button class="btn btn-primary" id="rcSave">${ico('store')}<span id="rcSaveText">Receive and book into stock</span></button></div>`);
@@ -3504,13 +3516,18 @@ function openReceiveForm(batchNo) {
     const a = parseSerial(f), z = parseSerial(t), n = a && z && a.prefix === z.prefix && z.num >= a.num ? z.num - a.num + 1 : 0;
     $('#rcSerialHint', m.el).textContent = f ? (n ? fmtNum(n) + ' numbers' + (n === q ? '' : ' — but ' + fmtNum(q) + ' received. Check.') : 'These don’t make a range.') : '';
     $('#rcSerialHint', m.el).classList.toggle('warn', !!f && n !== q);
-    $('#rcRemReq', m.el).textContent = h === 'already' ? '(say how its goods were booked before)' : q < num(b.Final_Good) ? '(say why fewer arrived)' : '';
+    $('#rcRemReq', m.el).textContent = h === 'already' ? '(say how its goods were booked before)' : b._done && q < b._left ? '(say why fewer arrived)' : '';
     $('#rcEntriesBox', m.el).hidden = h !== 'already';
     $('#rcSaveText', m.el).textContent = h === 'already' ? 'Receive — already in stock' : 'Receive and book into stock';
     if (!b.FG_Code) { const it = item(); $('#rcItemHint', m.el).textContent = it ? it.name : val(m, 'rcItem') ? 'Not an FG item in Stock Management.' : `${b.Part_Code} has no Stock FG code. Pick the item here, or set “Stock FG code” on the product in Batch Card Tracker (Dropdowns → Products) so its batches pick it up.`; }
     if (h === 'already') loadEntries();
   };
   ['rcQty', 'rcFrom', 'rcTo', 'rcItem'].forEach(id => $('#' + id, m.el).addEventListener('input', check));
+  // The last serial follows the quantity (part receipts), unless typed.
+  let toTouched = false;
+  $('#rcTo', m.el).addEventListener('input', () => { toTouched = !!val(m, 'rcTo'); });
+  const autoTo = () => { if (toTouched) return; const f = U(val(m, 'rcFrom')), q = num(val(m, 'rcQty')); if (f && parseSerial(f) && q > 0) { $('#rcTo', m.el).value = serialAt(f, q - 1); check(); } };
+  ['rcQty', 'rcFrom'].forEach(id => $('#' + id, m.el).addEventListener('input', autoTo));
   $$('input[name="rcHow"]', m.el).forEach(r => r.addEventListener('change', check));
   if (!b.FG_Code) $('#rcItem', m.el).addEventListener('change', () => { $('#rcFor', m.el).innerHTML = lineOptions(item() ? item().code : '', b.Line_ID, true); check(); });
   check();
@@ -3519,8 +3536,8 @@ function openReceiveForm(batchNo) {
   S.onFresh = () => {
     S.onFresh = null;
     if (!document.body.contains(m.el)) return;
-    const rc = S.by.receiptOfBatch[U(b.Batch_No)];
-    if (rc) {
+    const rc = S.by.receiptOfBatch[U(b.Batch_No)], nb = S.by.batch[U(b.Batch_No)];
+    if (rc && (!nb || nb._left <= 0)) {
       $('#rcErr', m.el).innerHTML = esc(b.Batch_No) + ' was received just now by ' + esc(nameOf(rc.Received_By)) + ' (' + esc(rc.Receipt_ID) + '). Nothing more to do here.';
       $('#rcSave', m.el).disabled = true; return;
     }
@@ -3537,7 +3554,8 @@ function openReceiveForm(batchNo) {
     if (h === 'already') {
       if (p.remarks.length < 3) { err.textContent = 'Say in Remarks how its goods were booked before.'; $('#rcRemarks', m.el).focus(); return; }
       p.alreadyInStock = true; p.linkedTxn = picked ? picked.value : '';
-    } else if (num(p.qty) < num(b.Final_Good) && p.remarks.length < 3) { err.textContent = 'Final Audit passed ' + b.Final_Good + '. Say why fewer arrived.'; return; }
+    } else if (num(p.qty) > b._left) { err.textContent = 'Only ' + fmtNum(b._left) + ' are waiting for stores' + (b._got ? ' (' + fmtNum(b._got) + ' received already)' : '') + '.'; return; }
+    else if (b._done && num(p.qty) < b._left && p.remarks.length < 3) { err.textContent = fmtNum(b._left) + ' passed Final Audit and are waiting. Say why fewer arrived.'; return; }
     const done = btnBusy(e.currentTarget, 'Receiving…');
     try {
       const d = await api('receiveBatch', p);
@@ -3954,7 +3972,7 @@ const xc = () => ({
     { label: 'Serials', get: z => z.l.Serials || (S.by.alloc[z.d.Dispatch_No] || []).filter(a => a.DLine_Row === z.l.Row_ID && a.Status !== 'Cancelled' && a.Serial_From).map(a => a.Serial_From + '–' + a.Serial_To).join(', '), wrap: true },
     { label: 'Booked out', get: z => z.l.Stock_Txn || (z.d.Status === 'Cancelled' ? '' : 'Not yet') }],
   wait: [{ label: 'Batch', key: 'Batch_No', type: 'code' }, { label: 'FG code', get: b => b.FG_Code || b.Part_Code, type: 'code' }, { label: 'Product', key: 'Product_Name' },
-    { label: 'Passed Final Audit', get: b => num(b.Final_Good), type: 'int', total: true }, { label: 'Serial from', key: 'Serial_From' }, { label: 'Serial to', key: 'Serial_To' },
+    { label: 'To receive', get: b => b._left, type: 'int', total: true }, { label: 'In stores already', get: b => b._got, type: 'int', total: true }, { label: 'Serial from', get: b => b._from || '' }, { label: 'Serial to', get: b => b._from ? (b._done ? b.Serial_To : serialAt(b._from, b._left - 1)) : '' },
     { label: 'Boxes', get: b => b.Boxes, type: 'int', total: true }, { label: 'For', get: b => b.Order_No || 'Stock' }, { label: 'Finished', key: 'Done_At', type: 'datetime' }]
 });
 const xlLines = (orders) => orders.flatMap(o => openLines(o.Order_No).map(l => ({ o, l, x: S.by.use[l.Line_ID] })));
@@ -4017,8 +4035,8 @@ const XL = {
     { label: 'Late', get: z => { const d = z.l.Required_By || z.o.Required_By; return d && num(d) < today0() ? 'Late' : ''; } }] }] }),
   'plan-prod': () => ({ file: 'Batches_in_production', sheets: [{ name: 'In production', title: 'Batches in production', sub: 'From Batch Card Tracker', rows: (S.xl.plan || {}).prod || [], cols: [
     { label: 'Batch', key: 'Batch_No', type: 'code' }, { label: 'FG code', get: b => b.FG_Code || b.Part_Code, type: 'code' }, { label: 'Product', key: 'Product_Name' },
-    { label: 'For', get: b => b.Order_No || 'Stock' }, { label: 'Qty', get: b => num(b.Audited ? b.Final_Good : b.Good_Qty), type: 'int', total: true },
-    { label: 'Where', get: b => b.Audited ? 'Waiting for stores' : b.On_Hold ? 'On hold' : 'Stage ' + Math.min(8, Math.floor(num(b.Step) / 2) + 1) + ' of 8' }, { label: 'Started', key: 'Created_At', type: 'date' }] }] }),
+    { label: 'For', get: b => b.Order_No || 'Stock' }, { label: 'Qty', get: b => prodQty(b), type: 'int', total: true },
+    { label: 'Where', get: b => prodWhere(b) + (b._left && !b._done ? ' · ' + b._left + ' waiting for stores' : '') }, { label: 'Started', key: 'Created_At', type: 'date' }] }] }),
   plan: () => ({ file: 'Plan', sheets: [].concat(XL['plan-item']().sheets, XL['plan-line']().sheets, XL['plan-prod']().sheets) }),
   // ----- Stores: the tab shown -----
   stores: () => {
