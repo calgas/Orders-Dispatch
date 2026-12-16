@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
-<meta name="app-version" content="4.6.0">
+<meta name="app-version" content="4.6.1">
 <meta name="theme-color" content="#15181d">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
@@ -1934,7 +1934,7 @@ function cxText(html) { return String(html || '').replace(/<br\s*\/?>/gi, ', ').
    app opens at once next time and refreshes behind what is on screen.
    ========================================================================= */
 
-const APP_VERSION = '4.6.0';
+const APP_VERSION = '4.6.1';
 const OD_API_URL = 'https://script.google.com/macros/s/AKfycbx_STLX2W1VDwOsxv3UpdpbPitg2ICXHXtbItWEvesmoQsuBdKO9Eg6KHwSoIZlPeO0CA/exec';
 const STOCK_API_URL = 'https://script.google.com/macros/s/AKfycbzs_aW0G-NvVvs-_Yk41d4esq1lkKVBTzQEQTrbbIKe7kQfoYdXD3cuhd6Wt2UQ6MU0/exec';
 const APP_URL = 'https://calgas.github.io/Orders-Dispatch/';
@@ -2560,9 +2560,9 @@ function buildIndex() {
   by.disp = {}; D.dispatches.forEach(d => { by.disp[d.Dispatch_No] = d; });
   by.dlines = group(D.dlines, 'Dispatch_No');
   by.alloc = group(D.alloc, 'Dispatch_No');
-  by.receipt = {}; by.receiptOfBatch = {}; by.receivedOfBatch = {};
+  by.receipt = {}; by.receiptOfBatch = {}; by.receivedOfBatch = {}; by.receiptsOfBatch = {};
   // A batch made day by day comes to Stores in parts (4.6.0): its receipts add up.
-  D.receipts.forEach(r => { by.receipt[r.Receipt_ID] = r; if (r.Status === 'Received') { by.receiptOfBatch[U(r.Batch_No)] = r; by.receivedOfBatch[U(r.Batch_No)] = (by.receivedOfBatch[U(r.Batch_No)] || 0) + num(r.Qty); } });
+  D.receipts.forEach(r => { by.receipt[r.Receipt_ID] = r; if (r.Status === 'Received') { by.receiptOfBatch[U(r.Batch_No)] = r; by.receivedOfBatch[U(r.Batch_No)] = (by.receivedOfBatch[U(r.Batch_No)] || 0) + num(r.Qty); (by.receiptsOfBatch[U(r.Batch_No)] = by.receiptsOfBatch[U(r.Batch_No)] || []).push(r); } });
   // Once Stores has received a batch, its receipt says which order it is for
   // (Stores → For…), whatever was picked in Batch Card Tracker before.
   D.batches.forEach(b => {
@@ -2573,7 +2573,7 @@ function buildIndex() {
     b._got = by.receivedOfBatch[U(b.Batch_No)] || 0;
     b._left = b.Audited ? Math.max(0, num(b.Final_Good) - b._got) : 0;
     b._done = b.Audit_Done === undefined ? !!b.Audited : !!b.Audit_Done;
-    b._from = b.Serial_From && b._got ? serialAt(b.Serial_From, b._got) : b.Serial_From;
+    b._from = b.Serial_From && b._got ? freeSerialFrom(b.Serial_From, num(b.Final_Good), by.receiptsOfBatch[U(b.Batch_No)] || [], b._left || 1) : b.Serial_From;
   });
   by.used = {};
   D.alloc.forEach(a => { if (a.Status === 'Active') by.used[a.Receipt_ID] = (by.used[a.Receipt_ID] || 0) + num(a.Qty); });
@@ -2634,6 +2634,26 @@ function badge(s) { return `<span class="badge ${s.cls}">${esc(s.label)}</span>$
 // A receipt still to be booked into FG stock: not undone, not booked, and not
 // one whose goods were booked by hand before (Already in stock).
 function needsBooking(r) { return r.Status === 'Received' && !r.Stock_Txn && r.Already_In_Stock !== 'Yes'; }
+// The first run of qty serials not taken by the batch's receipts (4.6.1), as
+// the server works it out: a part undone frees its numbers again.
+function serialCount(from, to) {
+  const a = String(from || '').toUpperCase().match(/^(.*?)(\d+)$/), b = String(to || '').toUpperCase().match(/^(.*?)(\d+)$/);
+  return a && b && a[1] === b[1] && +b[2] >= +a[2] ? +b[2] - +a[2] + 1 : 0;
+}
+function freeSerialFrom(base, total, receipts, qty) {
+  if (!/\d$/.test(String(base || ''))) return '';
+  const taken = {};
+  receipts.forEach(r => { const a = serialCount(base, r.Serial_From), n = serialCount(r.Serial_From, r.Serial_To); if (a && n) for (let i = a - 1; i < a - 1 + n; i++) taken[i] = 1; });
+  let firstFree = -1;
+  for (let k = 0; k < Math.max(total, qty); k++) {
+    if (taken[k]) continue;
+    if (firstFree < 0) firstFree = k;
+    let ok = true;
+    for (let j = k; j < k + qty; j++) if (taken[j]) { ok = false; break; }
+    if (ok) return serialAt(base, k);
+  }
+  return serialAt(base, firstFree < 0 ? 0 : firstFree);
+}
 // Batches in production: what is still to come to Stores, and where.
 function prodQty(b) { return b._done ? b._left : Math.max(0, num(b.Good_Qty) - b._got); }
 function prodWhere(b) { return b._done ? 'Waiting for stores' : b.On_Hold ? 'On hold' : 'Stage ' + Math.min(8, Math.floor(num(b.Step) / 2) + 1) + ' of 8'; }
