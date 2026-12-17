@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
-<meta name="app-version" content="4.7.0">
+<meta name="app-version" content="4.7.1">
 <meta name="theme-color" content="#15181d">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
@@ -1943,7 +1943,7 @@ function cxText(html) { return String(html || '').replace(/<br\s*\/?>/gi, ', ').
    app opens at once next time and refreshes behind what is on screen.
    ========================================================================= */
 
-const APP_VERSION = '4.7.0';
+const APP_VERSION = '4.7.1';
 const OD_API_URL = 'https://script.google.com/macros/s/AKfycbx_STLX2W1VDwOsxv3UpdpbPitg2ICXHXtbItWEvesmoQsuBdKO9Eg6KHwSoIZlPeO0CA/exec';
 const STOCK_API_URL = 'https://script.google.com/macros/s/AKfycbzs_aW0G-NvVvs-_Yk41d4esq1lkKVBTzQEQTrbbIKe7kQfoYdXD3cuhd6Wt2UQ6MU0/exec';
 const APP_URL = 'https://calgas.github.io/Orders-Dispatch/';
@@ -4018,7 +4018,7 @@ function openLinkStockForm(txnId) {
     $('#lkList', m.el).innerHTML = fits.length ? fits.map(x => {
       const l = linesFor(no, x.FG_Code)[0];
       return `<label class="lk-row"><input type="checkbox" data-t="${esc(x.TxnID)}" ${picked[x.TxnID] ? 'checked' : ''}>
-        <span class="lk-main"><b class="mono">${esc(x.FG_Code)}</b> · ${fmtNum(x.Qty)} on ${day(x.Date)}<span class="muted"> · ${esc([x.Reference, x.Remarks].filter(Boolean).join(' · '))}</span></span>
+        <span class="lk-main"><b class="mono">${esc(x.FG_Code)}</b> · ${fmtNum(x.Qty)} on ${day(x.Date)}${x.Reference || x.Remarks ? `<span class="muted"> · ${esc([x.Reference, x.Remarks].filter(Boolean).join(' · '))}</span>` : ''}</span>
         <span class="lk-left">Line ${esc(l.Line_No)}: ${fmtNum(S.by.use[l.Line_ID].left)} left</span></label>`;
     }).join('') : '<div class="muted">None of these entries is for an item on this order.</div>';
     const ticked = fits.filter(x => picked[x.TxnID]);
