@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
-<meta name="app-version" content="4.6.1">
+<meta name="app-version" content="4.7.0">
 <meta name="theme-color" content="#15181d">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
@@ -615,6 +615,14 @@
     .doc { width: auto; padding: 0; }
     .doc + .doc { page-break-before: always; }
   }
+  /* 4.7.0: dispatches booked straight in Stock Management */
+  .sd-card { margin-bottom: 16px; border-color: color-mix(in srgb, var(--warn, #c99a3e) 45%, var(--line)); }
+  .sd-card .card-head p { max-width: 760px; }
+  .lk-list { display: flex; flex-direction: column; gap: 6px; }
+  .lk-row { display: flex; align-items: center; gap: 12px; padding: 9px 12px; border: 1px solid var(--line); border-radius: 10px; cursor: pointer; }
+  .lk-row input { width: 18px; height: 18px; flex: none; }
+  .lk-main { flex: 1; min-width: 0; font-size: 13.5px; }
+  .lk-left { font-size: 12.5px; color: var(--muted, #6b7280); white-space: nowrap; }
 </style>
 <style>
 /* ---- Install and update prompts (shared; see shared/app-prompts.js) ---- */
@@ -913,6 +921,7 @@ body.has-me-chip .rail-collapse { margin-bottom: 16px; }
   <symbol id="i-up" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 15 6-6 6 6"/></symbol>
   <symbol id="i-down" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></symbol>
   <symbol id="i-undo" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14 4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/></symbol>
+  <symbol id="i-link" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"/><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/></symbol>
   <symbol id="i-truck" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h11v10H3zM14 9h4l3 3v4h-7"/><circle cx="7" cy="17.5" r="1.8"/><circle cx="17" cy="17.5" r="1.8"/></symbol>
   <symbol id="i-cart" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 4h6M9 4a1 1 0 0 0-1 1v1h8V5a1 1 0 0 0-1-1M8 6H6a1 1 0 0 0-1 1v13a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V7a1 1 0 0 0-1-1h-2M9 12h6M9 16h4"/></symbol>
   <symbol id="i-store" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9l9-5 9 5v11H3z"/><path d="M8 20v-6h8v6M8 17h8"/></symbol>
@@ -1934,7 +1943,7 @@ function cxText(html) { return String(html || '').replace(/<br\s*\/?>/gi, ', ').
    app opens at once next time and refreshes behind what is on screen.
    ========================================================================= */
 
-const APP_VERSION = '4.6.1';
+const APP_VERSION = '4.7.0';
 const OD_API_URL = 'https://script.google.com/macros/s/AKfycbx_STLX2W1VDwOsxv3UpdpbPitg2ICXHXtbItWEvesmoQsuBdKO9Eg6KHwSoIZlPeO0CA/exec';
 const STOCK_API_URL = 'https://script.google.com/macros/s/AKfycbzs_aW0G-NvVvs-_Yk41d4esq1lkKVBTzQEQTrbbIKe7kQfoYdXD3cuhd6Wt2UQ6MU0/exec';
 const APP_URL = 'https://calgas.github.io/Orders-Dispatch/';
@@ -3036,7 +3045,11 @@ function renderDispatches() {
     (d, k) => ({ no: d.Dispatch_No, date: num(d.Dispatch_Date), cust: d.Customer_Name, order: d.Order_No, inv: d.Invoice_No, qty: dispQty(d), value: dispValue(d) || '', veh: [d.Vehicle_No, d.LR_No].filter(Boolean).join(' '), status: dStatus(d) }[k]));
   const ready = S.D.orders.filter(o => { const s = orderState(o); return s.open && s.t.stores > 0; });
   S.xl.disp = list;
-  return `<div class="page-head"><div><p style="margin:0">${plural(list.length, 'dispatch', 'dispatches')} shown${ready.length ? ' · ' + plural(ready.length, 'order') + ' with goods in stores' : ''}</p></div>${S.D.can.dispatch ? `<button class="btn btn-primary" data-act="new-dispatch">${ico('truck')}New dispatch</button>` : ''}</div>
+  // What Stores booked straight in Stock Management, to record against its order (4.7.0).
+  if (S.D.can.dispatch && (!S.stockDisp.list || Date.now() - S.stockDisp.at > 60000) && !S.stockDisp.loading) {
+    loadStockDispatches().then(() => { if (parseRoute().page === 'dispatch') render(); }).catch(() => {});
+  }
+  return stockDispPanel() + `<div class="page-head"><div><p style="margin:0">${plural(list.length, 'dispatch', 'dispatches')} shown${ready.length ? ' · ' + plural(ready.length, 'order') + ' with goods in stores' : ''}</p></div>${S.D.can.dispatch ? `<button class="btn btn-primary" data-act="new-dispatch">${ico('truck')}New dispatch</button>` : ''}</div>
     <div class="toolbar"><div class="seg">${segs.map(s => `<button class="${v.dispatchFilter === s[0] ? 'on' : ''}" data-act="dfilter" data-v="${s[0]}">${s[1]} <span class="faint">${s[2]}</span></button>`).join('')}</div><span class="grow"></span>${xlBtn('disp', { title: 'The dispatches shown, and their items' })}</div>
     ${list.length ? `<div class="card tbl-wrap"><table class="tbl"><thead><tr>${thSort('disp', 'no', 'Dispatch')}${thSort('disp', 'date', 'Date')}${thSort('disp', 'cust', 'Customer')}${thSort('disp', 'order', 'Order')}${thSort('disp', 'inv', 'Invoice')}${thSort('disp', 'qty', 'Qty', 'num')}${seesRates() ? thSort('disp', 'value', 'Value', 'num') : ''}${thSort('disp', 'veh', 'Vehicle / LR')}${thSort('disp', 'status', 'Status')}</tr></thead><tbody>${list.map(d =>
       `<tr class="click" data-act="open-dispatch" data-d="${esc(d.Dispatch_No)}"><td class="mono"><b>${esc(d.Dispatch_No)}</b></td><td>${day(d.Dispatch_Date)}</td><td>${esc(d.Customer_Name)}</td><td class="mono">${esc(d.Order_No || '—')}</td><td>${esc(d.Invoice_No || '')}</td>
@@ -3059,7 +3072,7 @@ function renderDispatch(r) {
   if (unbooked(d) && can.dispatch) acts.push(`<button class="btn btn-soft-bad" data-act="post-dispatch" data-d="${esc(d.Dispatch_No)}">${ico('refresh')}Book out of stock</button>`);
   if (d.Status !== 'Cancelled' && can.cancel) acts.push(`<button class="btn btn-soft-bad" data-act="cancel-dispatch" data-d="${esc(d.Dispatch_No)}">${ico('x')}Cancel</button>`);
   const photos = ['Photo_1', 'Photo_2'].filter(k => d[k]).map(k => `<a href="https://drive.google.com/file/d/${encodeURIComponent(d[k])}/view" target="_blank" rel="noopener"><img src="https://lh3.googleusercontent.com/d/${encodeURIComponent(d[k])}=w400" alt="" style="height:120px;border-radius:10px;border:1px solid var(--line)"></a>`).join(' ');
-  return `<div class="card"><div class="bhead"><div><div class="b-no">${esc(d.Dispatch_No)} ${d.Status === 'Cancelled' ? '<span class="badge b-muted">Cancelled</span>' : unbooked(d) ? '<span class="badge b-bad">Not booked out of stock</span>' : '<span class="badge b-ok">Dispatched</span>'}</div>
+  return `<div class="card"><div class="bhead"><div><div class="b-no">${esc(d.Dispatch_No)} ${d.Status === 'Cancelled' ? '<span class="badge b-muted">Cancelled</span>' : unbooked(d) ? '<span class="badge b-bad">Not booked out of stock</span>' : '<span class="badge b-ok">Dispatched</span>'}${d.Booked_In_Stock ? ' <span class="badge b-muted" title="Its goods were booked out in Stock Management by hand">Booked in Stock by hand</span>' : ''}</div>
       <div class="b-prod">${esc(d.Customer_Name)}</div><div class="b-meta"><span>Date <b>${day(d.Dispatch_Date)}</b></span>${d.Order_No ? `<span>Order <a href="#/order/${encodeURIComponent(d.Order_No)}" class="mono">${esc(d.Order_No)}</a></span>` : ''}<span>Qty <b>${fmtNum(dispQty(d))}</b></span><span>By <b>${esc(nameOf(d.Created_By))}</b></span></div></div>
       <div class="bactions">${acts.join('')}</div></div>
     ${d.Status === 'Cancelled' ? `<div class="note bad" style="margin:0 20px 16px">Cancelled by ${esc(nameOf(d.Cancelled_By))} ${dt(d.Cancelled_At)}: ${esc(d.Cancel_Reason)}</div>` : ''}
@@ -3793,7 +3806,8 @@ ACT['post-dispatch'] = async (el) => {
 };
 ACT['cancel-dispatch'] = async (el) => {
   const no = el.dataset.d;
-  const why = await reasonBox('Cancel ' + no + '?', 'Why? The goods go back into FG stock and their serial numbers can be dispatched again.', { ok: 'Cancel dispatch', danger: true });
+  const hand = (S.by.disp[no] || {}).Booked_In_Stock === 'Yes';
+  const why = await reasonBox('Cancel ' + no + '?', hand ? 'Why? It comes off the order and its serial numbers can be dispatched again. Its goods were booked out in Stock Management by hand, so that entry stays as it is.' : 'Why? The goods go back into FG stock and their serial numbers can be dispatched again.', { ok: 'Cancel dispatch', danger: true });
   if (why === null) return;
   try { await api('cancelDispatch', { dispatchNo: no, reason: why }); await stockMove('cancelDispatch', no); toast(no + ' cancelled; the stock is back.', 'ok'); }
   catch (e) { toast(e.message, true); }
@@ -3945,6 +3959,111 @@ ACT['save-settings'] = async (el) => {
   const done = btnBusy(el);
   try { await api('saveSettings', { settings, deptWork }); await refresh(true); toast('Saved.', 'ok'); } catch (e) { toast(e.message, true); } finally { done(); }
 };
+
+/* =========================================================================
+   DISPATCHES BOOKED STRAIGHT IN STOCK (4.7.0, server 4.4.0)
+   Stores can still post an FG dispatch in Stock Management by hand (with the
+   right to, and naming the order). Each one shows on the Dispatch page until
+   it is recorded here against its order: the order then shows it dispatched,
+   its serials leave stores, and nothing is booked out a second time.
+   ========================================================================= */
+S.stockDisp = { list: null, at: 0, loading: null };
+function loadStockDispatches(force) {
+  if (!S.D || !S.D.can.dispatch) return Promise.resolve([]);
+  if (S.stockDisp.loading) return S.stockDisp.loading;
+  if (!force && S.stockDisp.list && Date.now() - S.stockDisp.at < 60000) return Promise.resolve(S.stockDisp.list);
+  S.stockDisp.loading = api('getStockDispatches', {}).then(d => { S.stockDisp.list = d.entries || []; S.stockDisp.at = Date.now(); return S.stockDisp.list; })
+    .finally(() => { S.stockDisp.loading = null; });
+  return S.stockDisp.loading;
+}
+// The panel at the top of the Dispatch page (filled in when the list arrives).
+function stockDispPanel() {
+  const list = S.stockDisp.list;
+  if (!S.D.can.dispatch || !list || !list.length) return '';
+  return `<div class="card sd-card"><div class="card-head"><div><h3>Booked straight in Stock Management</h3><p>${plural(list.length, 'dispatch', 'dispatches')} Stores posted there by hand, not recorded against an order here yet. Record each against its order, so the order shows it dispatched.</p></div></div>
+    <div class="tbl-wrap"><table class="tbl"><thead><tr><th>Date</th><th>Item</th><th class="num">Qty</th><th>Reference · remarks</th><th>For order</th><th>By</th><th></th></tr></thead><tbody>${list.map(x =>
+      `<tr><td>${day(x.Date)}</td><td><b class="mono">${esc(x.FG_Code)}</b><div class="muted" style="font-size:12px">${esc(fgName(x.FG_Code))}</div></td><td class="num">${fmtNum(x.Qty)}</td>
+        <td>${esc([x.Reference, x.Remarks].filter(Boolean).join(' · ')) || '<span class="faint">—</span>'}<div class="faint mono" style="font-size:11px">${esc(x.TxnID)}</div></td>
+        <td class="mono">${esc(x.forOrder || '—')}</td><td>${esc(nameOf(x.EnteredBy))}</td>
+        <td><button class="btn btn-ghost btn-sm" data-act="link-stock-disp" data-t="${esc(x.TxnID)}">${ico('link')}Record against order</button></td></tr>`).join('')}</tbody></table></div></div>`;
+}
+ACT['link-stock-disp'] = (el) => withFresh(el, () => openLinkStockForm(el.dataset.t), 'Getting the latest orders\u2026');
+// Open lines of an order that want this item, most left first.
+function linesFor(orderNo, code) {
+  return openLines(orderNo).filter(l => U(l.FG_Code) === U(code)).sort((a, b) => S.by.use[b.Line_ID].left - S.by.use[a.Line_ID].left);
+}
+function openLinkStockForm(txnId) {
+  const all = S.stockDisp.list || [];
+  const first = all.find(x => x.TxnID === txnId);
+  if (!first) { toast('That entry is already recorded.'); return; }
+  // Orders (open) that want the item; the one named in its remarks first.
+  const orders = S.D.orders.filter(o => isOpen(o) && linesFor(o.Order_No, first.FG_Code).length);
+  const pre = orders.find(o => U(o.Order_No) === U(first.forOrder)) || orders[0];
+  const m = openModal(modalHead('Booked in Stock Management', 'Record it against an order', 'The goods already went out of FG stock; this records the dispatch here, so the order shows it. Nothing is booked out again.') +
+    `<div class="modal-body"><div class="form-grid">
+      <div class="field"><label for="lkOrder">Order <span class="req">*</span></label><select id="lkOrder">${orders.length ? orders.map(o => `<option value="${esc(o.Order_No)}" ${pre && pre.Order_No === o.Order_No ? 'selected' : ''}>${esc(o.Order_No)} · ${esc(o.Customer_Name)}</option>`).join('') : '<option value="">No open order wants this item</option>'}</select></div>
+      <div class="field"><label for="lkDate">Dispatch date</label><input id="lkDate" type="date"></div>
+      <div class="field"><label for="lkInv">Invoice / DC no.</label><input id="lkInv" maxlength="120"></div>
+    </div>
+    <div class="fsec">Entries to record <span class="muted" style="font-weight:400">(the ones for this order's items)</span></div>
+    <div id="lkList" class="lk-list"></div>
+    <div class="field full" style="margin-top:12px"><label for="lkRemarks">Remarks</label><textarea id="lkRemarks" maxlength="500"></textarea></div>
+    <div class="form-error" id="lkErr"></div></div>
+    <div class="modal-foot"><button class="btn btn-ghost" data-close>Cancel</button><button class="btn btn-primary" id="lkSave">${ico('truck')}Record dispatch</button></div>`, { wide: true });
+  const picked = {}; picked[first.TxnID] = true;
+  all.forEach(x => { if (pre && x.forOrder && U(x.forOrder) === U(pre.Order_No)) picked[x.TxnID] = true; });
+  const fill = () => {
+    const no = $('#lkOrder', m.el).value, o = S.by.order[no];
+    const fits = o ? all.filter(x => linesFor(no, x.FG_Code).length) : [];
+    $('#lkList', m.el).innerHTML = fits.length ? fits.map(x => {
+      const l = linesFor(no, x.FG_Code)[0];
+      return `<label class="lk-row"><input type="checkbox" data-t="${esc(x.TxnID)}" ${picked[x.TxnID] ? 'checked' : ''}>
+        <span class="lk-main"><b class="mono">${esc(x.FG_Code)}</b> · ${fmtNum(x.Qty)} on ${day(x.Date)}<span class="muted"> · ${esc([x.Reference, x.Remarks].filter(Boolean).join(' · '))}</span></span>
+        <span class="lk-left">Line ${esc(l.Line_No)}: ${fmtNum(S.by.use[l.Line_ID].left)} left</span></label>`;
+    }).join('') : '<div class="muted">None of these entries is for an item on this order.</div>';
+    const ticked = fits.filter(x => picked[x.TxnID]);
+    const firstDay = ticked.map(x => x.Date).sort((a, b) => a - b)[0];
+    if (firstDay && !$('#lkDate', m.el).dataset.touched) $('#lkDate', m.el).value = isoDay(firstDay);
+    const refs = ticked.map(x => x.Reference).filter(Boolean).filter((v, i, a) => a.indexOf(v) === i);
+    if (refs.length === 1 && !$('#lkInv', m.el).dataset.touched) $('#lkInv', m.el).value = refs[0];
+    if (!$('#lkRemarks', m.el).dataset.touched) $('#lkRemarks', m.el).value = ticked.length ? 'Booked out in Stock Management by hand (' + ticked.map(x => x.TxnID).join(', ') + ').' : '';
+  };
+  ['lkDate', 'lkInv', 'lkRemarks'].forEach(id => $('#' + id, m.el).addEventListener('input', (e) => { e.target.dataset.touched = '1'; }));
+  $('#lkOrder', m.el).addEventListener('change', fill);
+  $('#lkList', m.el).addEventListener('change', (e) => { const c = e.target.closest('[data-t]'); if (!c) return; picked[c.dataset.t] = c.checked; fill(); });
+  fill();
+  const txn = uuid();
+  $('#lkSave', m.el).addEventListener('click', async (e) => {
+    const err = $('#lkErr', m.el); err.textContent = '';
+    const no = $('#lkOrder', m.el).value, o = S.by.order[no];
+    if (!o) { err.textContent = 'Choose the order.'; return; }
+    const ticked = all.filter(x => picked[x.TxnID] && linesFor(no, x.FG_Code).length);
+    if (!ticked.length) { err.textContent = 'Tick the entries to record.'; return; }
+    // Each entry goes on the order's line for its item; two entries for one
+    // item make two lines on the same order line.
+    const lines = ticked.map(x => ({ Line_ID: linesFor(no, x.FG_Code)[0].Line_ID, FG_Code: x.FG_Code, Qty: x.Qty, Linked_Txn: x.TxnID }));
+    const want = {};
+    lines.forEach(l => { want[l.Line_ID] = (want[l.Line_ID] || 0) + l.Qty; });
+    const over = Object.keys(want).find(id => want[id] > S.by.use[id].left);
+    let allowExcess = false;
+    if (over) {
+      const l = S.by.line[over];
+      if (!await confirmBox(l.FG_Code + ': ' + fmtNum(want[over]) + ' is more than the ' + fmtNum(S.by.use[over].left) + ' left on ' + no + '. Record it anyway?', { title: 'More than ordered', ok: 'Record it' })) return;
+      allowExcess = true;
+    }
+    const done = btnBusy(e.currentTarget, 'Recording…');
+    try {
+      const d = await api('createDispatch', { dispatch: { Customer_ID: o.Customer_ID, Order_No: no, Dispatch_Date: val(m, 'lkDate'), Invoice_No: val(m, 'lkInv'), Remarks: val(m, 'lkRemarks') },
+        lines, allowExcess, clientTxnId: txn });
+      const dn = d.dispatch.Dispatch_No;
+      try { await stockMove('dispatch', dn); } catch (x) { /* nothing is left to book: every line was booked by hand */ }
+      S.stockDisp.list = (S.stockDisp.list || []).filter(x => !ticked.some(t => t.TxnID === x.TxnID));
+      toast(dn + ' recorded against ' + no + '. Stock was not touched.', 'ok');
+      m.close(); await refresh(true);
+      go('#/dispatch/' + encodeURIComponent(dn));
+    } catch (x) { err.textContent = x.message; } finally { done(); }
+  });
+}
 
 /* =========================================================================
    EXCEL DOWNLOADS (web 4.4.0) — every page and section, as shown: the same
