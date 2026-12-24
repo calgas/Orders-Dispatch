@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
-<meta name="app-version" content="4.8.1">
+<meta name="app-version" content="4.9.0">
 <meta name="theme-color" content="#15181d">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
@@ -375,6 +375,20 @@
   .tbl-wrap { overflow: auto; max-height: calc(var(--vh) / var(--app-zoom) - 240px); border-radius: var(--radius); }
 
   /* ---------- batch page ---------- */
+/* Previous and next order: in the top bar, and on phones on a bar of its own (as Batch Card Tracker's batches). */
+  .pager { display: flex; align-items: stretch; height: 40px; border: 1px solid var(--line); border-radius: 11px; background: var(--panel); overflow: hidden; flex: none; } .pager:empty { display: none; }
+  .pg-b { display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 0 12px; min-width: 38px; color: var(--ink); text-decoration: none; font-size: 12.5px; user-select: none; -webkit-tap-highlight-color: transparent; }
+  .pg-b svg { width: 17px; height: 17px; flex: none; color: var(--ink-soft); } .pg-b b { font-weight: 600; }
+  .pg-b.is-end { color: var(--ink-faint); opacity: .55; } .pg-b:focus-visible { outline: 2px solid var(--copper); outline-offset: -3px; border-radius: 10px; }
+  @media (hover: hover) { a.pg-b:hover { background: var(--copper-soft); color: var(--copper); } a.pg-b:hover svg { color: inherit; } } a.pg-b:active { background: var(--copper-soft); }
+  .pg-n { display: flex; flex-direction: column; justify-content: center; align-items: center; padding: 0 12px; border-left: 1px solid var(--line); border-right: 1px solid var(--line); line-height: 1.2; min-width: 96px; max-width: 170px; }
+  .pg-n b { font-size: 12.5px; font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; } .pg-n small { font-size: 10.5px; color: var(--ink-faint); max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  @media (max-width: 1460px) { #pager .pg-b b, #pager .pg-n small { display: none; } #pager .pg-b { padding: 0 9px; } #pager .pg-n { min-width: 66px; padding: 0 8px; } }
+  @media (min-width: 781px) and (max-width: 1280px) { .topbar .pager:not(:empty) + .cn-host { flex: none; min-width: 0; width: 40px; } .pager:not(:empty) + .cn-host .cn-search { padding: 0; justify-content: center; } .pager:not(:empty) + .cn-host :is(.cn-search span, .cn-search kbd) { display: none; } }
+  .pg-fwd { transform: scaleX(-1); }
+  @media (max-width: 780px) { .pager-page.phone-only { display: flex !important; height: 46px; margin: 0 0 12px; } .pager-page.phone-only:empty { display: none !important; } .pager-page .pg-b { flex: 1 1 auto; padding: 0 6px; gap: 3px; } .pager-page .pg-b b { white-space: nowrap; font-size: 12px; letter-spacing: -.02em; } .pager-page .pg-n { flex: 0 1 auto; max-width: none; min-width: 0; padding: 0 8px; } }
+  .sd-acts { display: flex; gap: 6px; flex-wrap: wrap; } .sd-why { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 10px; }
+  .sd-aside { padding: 4px 18px 10px; } .sd-aside summary { cursor: pointer; padding: 10px 0; font-size: 13px; font-weight: 600; color: var(--ink-soft); } .sd-quiet { margin-bottom: 16px; }
   .bhead { padding: 20px 22px; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 16px; }
   .bhead .b-no { font-family: var(--mono); font-size: 26px; font-weight: 700; letter-spacing: -.01em; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
   .bhead .b-prod { font-size: 15px; font-weight: 600; margin-top: 2px; }
@@ -1066,6 +1080,7 @@ body.has-me-chip .rail-collapse { margin-bottom: 16px; }
       <button class="icon-btn hidden" id="backBtn" aria-label="Back"><svg class="icon"><use href="#i-back"/></svg></button>
       <div class="grow desk-only"><div class="crumb" id="crumb"></div><h2 id="pageTitle"></h2></div>
       <h2 class="phone-only" id="pageTitlePhone" style="flex:0 1 auto"></h2>
+      <nav class="pager desk-only" id="pager" aria-label="Previous and next order"></nav>
       <div class="cn-host" id="searchBox"></div>
       <div class="sync-wrap"><button type="button" class="sync" id="sync" aria-haspopup="dialog" aria-expanded="false" title="See what is being saved or loaded"><i></i><span id="syncText">Up to date</span></button>
         <div class="sync-panel hidden" id="syncPanel" role="dialog" aria-label="What is syncing"></div></div>
@@ -2182,8 +2197,9 @@ const CalgasNav = (function () {
         (P.customers || []).map((c) => rec('od', 'people', c.Name, [c.Bill_City, c.GSTIN].filter(Boolean).join(' · '), 'Customer', '#/customers'))
         // A product: every order that has it.
         , products(P)),
-    stock: (P) => [['fgMaster', 'FG', 'fg'], ['rmMaster', 'RM', 'rm'], ['tradeMaster', 'Trade', 'trade']].reduce((a, k) => a.concat((P[k[0]] || []).filter((r) => !/^(false|no|0)$/i.test(String(r.Active))).map((r) => {
-      const code = r[k[1] + '_Code'] || r.Trade_Code || r.Code; return code ? rec('stock', 'box', code, r[k[1] + '_Name'] || r.Trade_Name || '', k[1] + ' item', '#item=' + k[2] + ':' + encodeURIComponent(code)) : null; }).filter(Boolean)), [])
+    stock: (P) => [['fgMaster', 'FG', 'fg'], ['rmMaster', 'RM', 'rm'], ['tradeMaster', 'Trade', 'trade'],
+        ['rdMaster', 'R&D', 'rd'], ['elecMaster', 'Electrical', 'elec'], ['maintMaster', 'Maintenance', 'maint'], ['hrMaster', 'HR & Canteen', 'hr']].reduce((a, k) => a.concat((P[k[0]] || []).filter((r) => !/^(false|no|0)$/i.test(String(r.Active))).map((r) => {
+      const code = r[k[1] + '_Code'] || r.Trade_Code || r.Item_Code || r.Code; return code ? rec('stock', 'box', code, r[k[1] + '_Name'] || r.Trade_Name || r.Item_Name || '', k[1] + ' item', '#item=' + k[2] + ':' + encodeURIComponent(code)) : null; }).filter(Boolean)), [])
       .concat(((P.indents && P.indents.indents) || []).map((i) => rec('stock', 'slip', i.Indent_No, [i.Department, i.Batch_No, i.Status].filter(Boolean).join(' · '), 'Indent', '#notif=' + encodeURIComponent('indent:' + i.Indent_No))).reverse())
   };
   function prep(l) { l.forEach((x) => { if (x.k === undefined) { x.t = norm(x.title); x.k = x.t + ' ' + norm(x.sub) + ' ' + norm(x.more); } }); return l; }
@@ -2518,7 +2534,7 @@ function cxText(html) { return String(html || '').replace(/<br\s*\/?>/gi, ', ').
    app opens at once next time and refreshes behind what is on screen.
    ========================================================================= */
 
-const APP_VERSION = '4.8.1';
+const APP_VERSION = '4.9.0';
 const OD_API_URL = 'https://script.google.com/macros/s/AKfycbx_STLX2W1VDwOsxv3UpdpbPitg2ICXHXtbItWEvesmoQsuBdKO9Eg6KHwSoIZlPeO0CA/exec';
 const STOCK_API_URL = 'https://script.google.com/macros/s/AKfycbzs_aW0G-NvVvs-_Yk41d4esq1lkKVBTzQEQTrbbIKe7kQfoYdXD3cuhd6Wt2UQ6MU0/exec';
 const APP_URL = 'https://calgas.github.io/Orders-Dispatch/';
@@ -3389,6 +3405,7 @@ function render() {
   }
   renderNav();
   const r = S.route, c = $('#content');
+  orderTrail(r);
   $('#backBtn').classList.toggle('hidden', ['order', 'dispatchDoc'].indexOf(r.page) === -1);
   $('#newOrderBtn').classList.toggle('hidden', !S.D.can.orders);
   const pages = { overview: renderOverview, orders: renderOrders, order: renderOrder, plan: renderPlan, receive: renderReceive, dispatch: renderDispatches,
@@ -3402,8 +3419,43 @@ function render() {
   c.scrollTop = keep ? top : (S.scrollMem[hash] || 0);
   S._lastHash = hash;
   if (c._ptr) c.appendChild(c._ptr);
+  $('#pager').innerHTML = r.page === 'order' ? orderPager(r.id) : '';
+  S._lastPage = r.page;
   if (afterRender[r.page]) afterRender[r.page](r);
 }
+/* ---------- previous and next order (4.9.0) ----------
+   Through the list the order was opened from, in the order it was showing;
+   opened from anywhere else, through every order, newest first. */
+const ORDER_FILTERS = { open: 'Open orders', late: 'Late orders', done: 'Completed', all: 'All orders' };
+function orderTrail(r) {
+  if (r.page !== 'order') return;
+  let t = S.trail;
+  if (t === undefined) { try { t = JSON.parse(sessionStorage.getItem('od_trail') || 'null'); } catch (e) { t = null; } }
+  if (S._lastPage && S._lastPage !== 'order') {
+    const v = S.view, q = (v.orderSearch || '').trim();
+    t = S._lastPage === 'orders' ? { label: [ORDER_FILTERS[v.orderFilter] || 'Orders', v.orderProduct, q && '“' + q + '”'].filter(Boolean).join(' · '), nos: S.ordersShown || [] } : null;
+  }
+  if (t && (t.nos.length < 2 || t.nos.indexOf(r.id) === -1)) t = null;
+  S.trail = t;
+  try { if (t) sessionStorage.setItem('od_trail', JSON.stringify(t)); else sessionStorage.removeItem('od_trail'); } catch (e) {}
+}
+function orderBeside(no) {
+  const t = S.trail, nos = t ? t.nos.filter(n => S.by.order[n]) : S.D.orders.map(o => o.Order_No).sort((a, b) => String(b).localeCompare(String(a), undefined, { numeric: true }));
+  const i = nos.indexOf(no);
+  return i === -1 ? null : { prev: nos[i - 1], next: nos[i + 1], at: i + 1, of: nos.length, label: t ? t.label : 'All orders' };
+}
+function orderPager(no) {
+  const p = orderBeside(no); if (!p || p.of < 2) return '';
+  const btn = (n, dir) => {
+    const o = n && S.by.order[n], word = dir < 0 ? 'Previous' : 'Next', arrow = `<svg class="icon${dir > 0 ? ' pg-fwd' : ''}"><use href="#i-back"/></svg>`, num = `<b class="mono">${esc(n || (dir < 0 ? 'First' : 'Last'))}</b>`;
+    const inner = dir < 0 ? arrow + num : num + arrow;
+    return n ? `<a class="pg-b" href="#/order/${encodeURIComponent(n)}" data-act="page-order" data-to="${esc(n)}" data-dir="${dir}" aria-label="${word} order, ${esc(n)}" title="${word} order: ${esc(n)} · ${esc(o.Customer_Name)} (${dir < 0 ? '←' : '→'})">${inner}</a>`
+             : `<span class="pg-b is-end" aria-hidden="true">${inner}</span>`;
+  };
+  return btn(p.prev, -1) + `<span class="pg-n" title="${esc(p.label)}"><b>${p.at} of ${p.of}</b><small>${esc(p.label)}</small></span>` + btn(p.next, 1);
+}
+// Moves without piling up history, so Back still goes to the list.
+function pageOrder(no) { history.replaceState(history.state, '', '#/order/' + encodeURIComponent(no)); render(); }
 const afterRender = {};
 // About: install the app, or clear its data on this device (shared/calgas-shell.js).
 afterRender.about = () => CalgasShell.bindAbout($('#content'));
@@ -3481,6 +3533,7 @@ function renderOrders() {
     return { no: o.Order_No, date: num(o.Order_Date), cust: o.Customer_Name, po: o.Customer_PO, items: ls.length === 1 ? ls[0].FG_Code : ls.length, qty: s.t.qty, prog: s.t.qty ? s.t.disp / s.t.qty : '',
              due: num(o.Required_By) || '', status: s.label || s.k, pqty: ps.qty, pprod: ps.prod, pstores: ps.stores, pdisp: ps.disp, pmake: ps.make }[k];
   });
+  S.ordersShown = list.map(o => o.Order_No);
   const head = pc
     ? [thSort('orders', 'no', 'Order'), thSort('orders', 'date', 'Date'), thSort('orders', 'cust', 'Customer'), thSort('orders', 'pqty', 'Ordered', 'num'), thSort('orders', 'pprod', 'In production', 'num'),
        thSort('orders', 'pstores', 'In stores', 'num'), thSort('orders', 'pdisp', 'Dispatched', 'num'), thSort('orders', 'pmake', 'To make', 'num'), thSort('orders', 'due', 'Needed by'), thSort('orders', 'status', 'Status')].join('')
@@ -3548,6 +3601,11 @@ afterRender.orders = () => {
 };
 ACT['oproduct-clear'] = () => { S.view.orderProduct = ''; render(); };
 ACT.ofilter = (el) => { S.view.orderFilter = el.dataset.v; render(); };
+ACT['page-order'] = (el, e) => {
+  if (e) e.preventDefault(); const dir = el.dataset.dir, bar = el.closest('#pager') ? '#pager' : '.pager-page', held = el === document.activeElement;
+  pageOrder(el.dataset.to);
+  if (held) { const b = $(bar + ' [data-dir="' + dir + '"]') || $(bar + ' a'); if (b) b.focus({ preventScroll: true }); }
+};
 ACT['open-order'] = (el) => go('#/order/' + encodeURIComponent(el.dataset.o));
 ACT['new-order'] = () => openOrderForm();
 
@@ -3578,7 +3636,7 @@ function renderOrder(r) {
   }).join('');
   const disp = S.D.dispatches.filter(d => d.Order_No === o.Order_No).sort((a, b) => num(b.Created_At) - num(a.Created_At));
   const dRows = disp.map(d => `<a class="row" href="#/dispatch/${encodeURIComponent(d.Dispatch_No)}" style="text-decoration:none;color:inherit"><div class="r-main"><b class="mono">${esc(d.Dispatch_No)}</b> · ${day(d.Dispatch_Date)}<small class="muted" style="display:block">${(S.by.dlines[d.Dispatch_No] || []).map(l => fmtNum(l.Qty) + ' × ' + esc(l.FG_Code)).join(', ')}${d.Invoice_No ? ' · Invoice ' + esc(d.Invoice_No) : ''}</small></div><div class="r-side">${d.Status === 'Cancelled' ? '<span class="badge b-muted">Cancelled</span>' : '<span class="badge b-ok">Dispatched</span>'}</div></a>`).join('');
-  return `<div class="card"><div class="bhead"><div><div class="b-no">${esc(o.Order_No)} ${badge(s)}${o.Priority === 'Urgent' ? ' <span class="badge b-bad">Urgent</span>' : ''}</div><div class="b-prod">${esc(o.Customer_Name)}</div>
+  return `<nav class="pager pager-page phone-only" aria-label="Previous and next order">${orderPager(o.Order_No)}</nav><div class="card"><div class="bhead"><div><div class="b-no">${esc(o.Order_No)} ${badge(s)}${o.Priority === 'Urgent' ? ' <span class="badge b-bad">Urgent</span>' : ''}</div><div class="b-prod">${esc(o.Customer_Name)}</div>
       <div class="b-meta"><span>Date <b>${day(o.Order_Date)}</b></span>${o.Customer_PO ? `<span>Customer PO <b>${esc(o.Customer_PO)}</b>${o.PO_Date ? ' of ' + day(o.PO_Date) : ''}</span>` : ''}<span>Needed by <b>${o.Required_By ? day(o.Required_By) : '—'}</b></span><span>Entered by <b>${esc(nameOf(o.Created_By))}</b></span></div></div>
       <div class="bactions">${acts.join('')}</div></div>
     <div class="detail-grid"><div><div class="label">Ship to</div><div>${esc(o.Ship_To || [c.Ship_Address || c.Bill_Address, c.Ship_City || c.Bill_City].filter(Boolean).join(', ') || '—')}</div></div>
@@ -3848,6 +3906,14 @@ function wire() {
   document.addEventListener('keydown', e => {
     if ((e.key === 'Enter' || e.key === ' ') && e.target.matches && e.target.matches('th[data-act="sort"]')) { e.preventDefault(); ACT.sort(e.target); return; }
     if (e.key === 'Escape') { const l = topLayer(); if (l && !(l._isForm && l._isForm())) { if (l._close) l._close(); else l.remove(); } }
+  });
+  // ← and → go to the order before and after, when nothing is being typed or open.
+  document.addEventListener('keydown', e => {
+    if ((e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') || e.defaultPrevented || e.ctrlKey || e.altKey || e.metaKey || e.shiftKey) return;
+    if (!S.D || !S.route || S.route.page !== 'order' || topLayer() || document.querySelector('.cn-pal, .cn-apps, .me-pop:not(.hidden), #lightbox')) return;
+    const a = document.activeElement; if (a && (/^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) || a.isContentEditable)) return;
+    const p = orderBeside(S.route.id), to = p && (e.key === 'ArrowLeft' ? p.prev : p.next);
+    if (to) { e.preventDefault(); pageOrder(to); }
   });
   window.addEventListener('hashchange', render);
   $('#nav').addEventListener('click', e => {
@@ -4617,26 +4683,51 @@ ACT['save-settings'] = async (el) => {
    it is recorded here against its order: the order then shows it dispatched,
    its serials leave stores, and nothing is booked out a second time.
    ========================================================================= */
-S.stockDisp = { list: null, at: 0, loading: null };
+S.stockDisp = { list: null, aside: [], at: 0, loading: null };
+function takeStockDisp(d) { S.stockDisp.list = d.entries || []; S.stockDisp.aside = d.aside || []; S.stockDisp.at = Date.now(); return S.stockDisp.list; }
 function loadStockDispatches(force) {
   if (!S.D || !S.D.can.dispatch) return Promise.resolve([]);
   if (S.stockDisp.loading) return S.stockDisp.loading;
   if (!force && S.stockDisp.list && Date.now() - S.stockDisp.at < 60000) return Promise.resolve(S.stockDisp.list);
-  S.stockDisp.loading = api('getStockDispatches', {}).then(d => { S.stockDisp.list = d.entries || []; S.stockDisp.at = Date.now(); return S.stockDisp.list; })
+  S.stockDisp.loading = api('getStockDispatches', {}).then(takeStockDisp)
     .finally(() => { S.stockDisp.loading = null; });
   return S.stockDisp.loading;
 }
 // The panel at the top of the Dispatch page (filled in when the list arrives).
 function stockDispPanel() {
   const list = S.stockDisp.list;
-  if (!S.D.can.dispatch || !list || !list.length) return '';
-  return `<div class="card sd-card"><div class="card-head"><div><h3>Booked straight in Stock Management</h3><p>${plural(list.length, 'dispatch', 'dispatches')} Stores posted there by hand, not recorded against an order here yet. Record each against its order, so the order shows it dispatched.</p></div></div>
+  const aside = S.stockDisp.aside || [];
+  const asideRows = aside.length ? `<details class="sd-aside" ${S.view.sdAside ? 'open' : ''}><summary>${plural(aside.length, 'dispatch', 'dispatches')} not for an order</summary><div class="rows">${aside.map(x =>
+    `<div class="row" style="cursor:default"><div class="r-main"><b class="mono">${esc(x.FG_Code)}</b> · ${fmtNum(x.Qty)} on ${day(x.Date)}<small class="muted" style="display:block">${esc(x.reason)} · ${esc(nameOf(x.by))}${x.at ? ', ' + day(x.at) : ''}</small></div><button class="btn btn-ghost btn-sm" data-act="stock-disp-back" data-t="${esc(x.TxnID)}">${ico('undo')}Put back</button></div>`).join('')}</div></details>` : '';
+  if (!S.D.can.dispatch || !list || !(list.length || aside.length)) return '';
+  if (!list.length) return `<div class="card sd-card sd-quiet">${asideRows}</div>`;
+  return `<div class="card sd-card"><div class="card-head"><div><h3>Booked straight in Stock Management</h3><p>${plural(list.length, 'dispatch', 'dispatches')} Stores posted there by hand, not recorded against an order here yet. Record each against its order, so the order shows it dispatched. A sample or a test piece is not for an order.</p></div></div>
     <div class="tbl-wrap"><table class="tbl"><thead><tr><th>Date</th><th>Item</th><th class="num">Qty</th><th>Reference · remarks</th><th>For order</th><th>By</th><th></th></tr></thead><tbody>${list.map(x =>
       `<tr><td>${day(x.Date)}</td><td><b class="mono">${esc(x.FG_Code)}</b><div class="muted" style="font-size:12px">${esc(fgName(x.FG_Code))}</div></td><td class="num">${fmtNum(x.Qty)}</td>
         <td>${esc([x.Reference, x.Remarks].filter(Boolean).join(' · ')) || '<span class="faint">—</span>'}<div class="faint mono" style="font-size:11px">${esc(x.TxnID)}</div></td>
         <td class="mono">${esc(x.forOrder || '—')}</td><td>${esc(nameOf(x.EnteredBy))}</td>
-        <td><button class="btn btn-ghost btn-sm" data-act="link-stock-disp" data-t="${esc(x.TxnID)}">${ico('link')}Record against order</button></td></tr>`).join('')}</tbody></table></div></div>`;
+        <td><div class="sd-acts"><button class="btn btn-ghost btn-sm" data-act="link-stock-disp" data-t="${esc(x.TxnID)}">${ico('link')}Record against order</button><button class="btn btn-ghost btn-sm" data-act="stock-disp-aside" data-t="${esc(x.TxnID)}">Not for an order</button></div></td></tr>`).join('')}</tbody></table></div>${asideRows}</div>`;
 }
+ACT['stock-disp-aside'] = (el) => {
+  const x = (S.stockDisp.list || []).find(y => y.TxnID === el.dataset.t); if (!x) return;
+  const WHY = ['Sample', 'Test or approval (BIS)', 'Replacement', 'Internal use'];
+  const m = openModal(modalHead('Booked in Stock Management', 'Not for an order', '<b class="mono">' + esc(x.FG_Code) + '</b> · ' + fmtNum(x.Qty) + ' on ' + day(x.Date) + '. It leaves this list; stock stays as it is, and it can be put back.') +
+    `<div class="modal-body"><div class="field"><label for="nfWhy">What was it for? <span class="req">*</span></label><input id="nfWhy" maxlength="300" value="${esc(x.Remarks || '')}"></div>
+      <div class="sd-why">${WHY.map(w => `<button type="button" class="btn btn-ghost btn-sm" data-w="${esc(w)}">${esc(w)}</button>`).join('')}</div><div class="form-error" id="nfErr"></div></div>
+     <div class="modal-foot"><button class="btn btn-ghost" data-close>Cancel</button><button class="btn btn-primary" id="nfSave">Not for an order</button></div>`);
+  const box = $('#nfWhy', m.el);
+  m.el.addEventListener('click', e => { const b = e.target.closest('[data-w]'); if (b) { box.value = b.dataset.w + (x.Remarks && x.Remarks !== b.dataset.w ? ': ' + x.Remarks : ''); box.focus(); } });
+  $('#nfSave', m.el).addEventListener('click', async (e) => {
+    const err = $('#nfErr', m.el); err.textContent = ''; if (box.value.trim().length < 3) { err.textContent = 'Say what it was for, in a few words.'; return; }
+    const done = btnBusy(e.currentTarget, 'Saving…');
+    try { takeStockDisp(await api('setNotForOrder', { txnId: x.TxnID, reason: box.value.trim() })); m.close(); render(); toast('Set aside: not for an order.', 'ok'); }
+    catch (z) { err.textContent = z.message; } finally { done(); }
+  });
+};
+ACT['stock-disp-back'] = async (el) => {
+  const done = btnBusy(el, 'Putting back…'); S.view.sdAside = true;
+  try { takeStockDisp(await api('setNotForOrder', { txnId: el.dataset.t, undo: true })); render(); toast('Back in the list.', 'ok'); } catch (e) { done(); toast(e.message, true); }
+};
 ACT['link-stock-disp'] = (el) => withFresh(el, () => openLinkStockForm(el.dataset.t), 'Getting the latest orders\u2026');
 // Open lines of an order that want this item, most left first.
 function linesFor(orderNo, code) {
