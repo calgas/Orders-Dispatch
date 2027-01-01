@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
-<meta name="app-version" content="4.9.0">
+<meta name="app-version" content="4.10.0">
 <meta name="theme-color" content="#15181d">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
@@ -1780,6 +1780,33 @@ const CalgasSync = (function () {
   return { create, outbox, get, set, del, clear, tell, hear };
 })();
 
+// The serial number of a capacitor (1 Jan 2027): CHD2544J278BA0001 for CMCHD25K440J278M.
+//   CHD  the part code without CM · 25 the rating without K or M · 44 the voltage's first two digits
+//   J278 the can, where the code has one · B the year (A 2026, B 2027 …) · A the month (A January …)
+//   0001 the running number. The customer isn't in it, so customers of one product share the run.
+// The decimal point of a rating stays: 2.5 and 25 kVAr would get the same numbers without it.
+// batch-card-tracker/Code.gs holds the same rule (serialCode_); test_serial_rule.js compares them.
+var CalgasSerial = (function () {
+  function code(partCode) {
+    var c = String(partCode == null ? '' : partCode).toUpperCase().replace(/\s+/g, '');
+    var m = c.match(/^CM(?!PL)([A-Z]+)(\d+(?:\.\d+)?(?:[X+]\d+(?:\.\d+)?)*)(?:MFD|[A-Z])(\d[\d.]*)(?:DC|AC)?(.*)$/);
+    if (!m) return '';
+    // A reactor's detuning stands before its voltage: 5.67400, 14400.
+    var v = m[3].replace(/^\d\.\d+?(?=\d{3}$)/, '');
+    if (/DR$/.test(m[1])) v = v.replace(/^14(?=\d{3}$)/, '');
+    if (!/^\d{2,}/.test(v)) return '';
+    var can = m[1].charAt(0) === 'B' ? null : m[4].match(/^[A-Z]{1,2}\d{2,4}/);
+    return m[1] + m[2] + v.slice(0, 2) + (can ? can[0] : '');
+  }
+  // 'BA' for 2027-01-… ; '' before 2026.
+  function ym(ymd) {
+    var m = String(ymd || '').match(/^(\d{4})-(\d\d)/), y = m ? +m[1] - 2026 : -1;
+    return m && y >= 0 && y < 26 && +m[2] >= 1 && +m[2] <= 12 ? String.fromCharCode(65 + y) + String.fromCharCode(64 + +m[2]) : '';
+  }
+  function looks(q) { return /^[A-Z]{1,4}\d{3,}$/.test(q) && !/^CM/.test(q) || /^[A-Z]{2,5}\d[A-Z0-9.+]*[A-Z][A-L]\d{4,}$/.test(q) && !/^CM(?!R\d)/.test(q); }
+  return { code: code, ym: ym, looks: looks };
+})();
+
 /* =========================================================================
    CALGAS SHELL — the parts every CALGAS app shares (source:
    apps-backend/shared/calgas-shell.js; Stock Management carries a copy
@@ -2129,11 +2156,15 @@ const CalgasShell = (function () {
    - Search (Ctrl K, or /): pages, things to do, and every batch, order, item,
      indent, dispatch and customer — of all three apps, from the copies kept
      on this device, so it answers as you type.
+   - 24 Dec 2026: Product Library, Tasks and CapHub too. These give their own
+     records (records()); Tasks and CapHub have their own sign-in, so they
+     look only in themselves (alone).
    ========================================================================= */
 const CalgasNav = (function () {
   'use strict';
-  const SITE = { stock: 'https://calgas.github.io/Stock-Management/', od: 'https://calgas.github.io/Orders-Dispatch/', bct: 'https://calgas.github.io/Batch-Card-Tracker/' };
-  const NAMES = { stock: 'Stock Management', od: 'Orders & Dispatch', bct: 'Batch Card Tracker' };
+  const SITE = { stock: 'https://calgas.github.io/Stock-Management/', od: 'https://calgas.github.io/Orders-Dispatch/', bct: 'https://calgas.github.io/Batch-Card-Tracker/',
+    pl: 'https://calgas.github.io/Product-Library/', tasks: 'https://calgas.github.io/Tasks/', caphub: 'https://calgas.github.io/CapHub/' };
+  const NAMES = { stock: 'Stock Management', od: 'Orders & Dispatch', bct: 'Batch Card Tracker', pl: 'Product Library', tasks: 'Calgas Tasks', caphub: 'CapHub' };
   let C = null, pal = null, list = [], idx = 0, others = {}, lastFocus = null;
   const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const svg = (d, w) => '<svg viewBox="0 0 24 24" width="' + (w || 18) + '" height="' + (w || 18) + '" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + d + '</svg>';
@@ -2204,7 +2235,7 @@ const CalgasNav = (function () {
   };
   function prep(l) { l.forEach((x) => { if (x.k === undefined) { x.t = norm(x.title); x.k = x.t + ' ' + norm(x.sub) + ' ' + norm(x.more); } }); return l; }
   async function readOthers() {
-    const u = String(C.user() || '').toLowerCase(); if (!u) return;
+    const u = String(C.user() || '').toLowerCase(); if (!u || C.alone) return;
     for (const app of Object.keys(READ)) {
       if (app === C.app) continue;
       try { const kept = await CalgasSync.get('data:' + app + ':' + u); if (kept && kept.parts) others[app] = prep(READ[app](kept.parts)); } catch (e) {}
@@ -2220,7 +2251,9 @@ const CalgasNav = (function () {
     }
     return out.sort((a, b) => b[0] - a[0]).slice(0, n).map((y) => y[1]);
   }
-  const RECENT = () => 'calgas_recent:' + String(C.user() || '').toLowerCase();
+  // An app that gives its own records keeps its own recent list: the other
+  // apps' pages don't know where to open them.
+  const RECENT = () => 'calgas_recent:' + (C.records ? C.app + ':' : '') + String(C.user() || '').toLowerCase();
   const recent = () => { try { return JSON.parse(localStorage.getItem(RECENT()) || '[]'); } catch (e) { return []; } };
   function remember(x) { if (!x.hash) return; try { localStorage.setItem(RECENT(), JSON.stringify([{ app: x.app, icon: x.icon, title: x.title, sub: x.sub, tag: x.tag, hash: x.hash }].concat(recent().filter((r) => !(r.app === x.app && r.hash === x.hash))).slice(0, 7))); } catch (e) {} }
 
@@ -2229,11 +2262,12 @@ const CalgasNav = (function () {
     const q = norm(raw), words = String(raw).split(/\s+/).map(norm).filter(Boolean);
     const pages = C.pages().map((p) => Object.assign({ icon: 'page', kind: 'page' }, p)), acts = C.actions().map((a) => Object.assign({ icon: 'plus', kind: 'act' }, a));
     if (!q) return [['Recent', recent().map((r) => Object.assign({}, r, { icon: r.icon || 'clock' }))], ['Do', acts], ['Go to', pages]].filter((g) => g[1].length);
-    const own = found(prep(READ[C.app](C.parts() || {})), q, words, 7), out = [];
+    const own = found(prep(C.records ? C.records() : READ[C.app](C.parts() || {})), q, words, 7), out = [];
     prep(pages); prep(acts);
     const a = found(acts, q, words, 4), p = found(pages, q, words, 5);
     const own1 = C.app === 'od' && ((C.parts() || {}).batches || []).some((b) => norm(b.Batch_No) === q);
-    const serial = own1 || (/^[A-Z]{1,4}\d{3,}$/.test(q) && !/^CM/.test(q)) ? [rec('od', 'trace', 'Trace ' + q, own1 ? 'Its order, stores receipt and dispatch' : 'Which batch, order and dispatch this serial number is in', 'Trace', '#/trace?' + encodeURIComponent(q))] : [];
+    const rawU = String(raw).toUpperCase().replace(/\s+/g, '');
+    const serial = own1 || CalgasSerial.looks(rawU) ? [rec('od', 'trace', 'Trace ' + q, own1 ? 'Its order, stores receipt and dispatch' : 'Which batch, order and dispatch this serial number is in', 'Trace', '#/trace?' + encodeURIComponent(own1 ? q : rawU))] : [];
     if (own.length) out.push([NAMES[C.app], own]);
     Object.keys(READ).forEach((k) => { if (k !== C.app && others[k]) { const r = found(others[k], q, words, 5); if (r.length) out.push([NAMES[k], r]); } });
     if (a.length) out.push(['Do', a]); if (p.length) out.push(['Go to', p]); if (serial.length) out.push([own1 ? 'Trace' : 'Serial number', serial]);
@@ -2241,13 +2275,14 @@ const CalgasNav = (function () {
     const top = (a.concat(p)).some((x) => x.t.indexOf(q) === 0) && !own.some((x) => x.t.indexOf(q) === 0);
     return top ? out.filter((g) => g[0] === 'Do' || g[0] === 'Go to').concat(out.filter((g) => g[0] !== 'Do' && g[0] !== 'Go to')) : out;
   }
+  const HINT = () => C.hint || 'Try a batch or order number, a part code, or a customer’s name.';
   function draw() {
     const box = pal.querySelector('.cn-list'), raw = pal.querySelector('input').value, gs = groups(raw);
     list = []; gs.forEach((g) => g[1].forEach((x) => list.push(x))); idx = Math.min(idx, Math.max(0, list.length - 1));
     let n = -1;
     box.innerHTML = list.length ? gs.map((g) => '<div class="cn-g">' + esc(g[0]) + '</div>' + g[1].map((x) => { n++; return '<div class="cn-it' + (n === idx ? ' on' : '') + '" role="option" id="cnIt' + n + '" data-i="' + n + '" aria-selected="' + (n === idx) + '"><span class="cn-ic">' + svg(I[x.icon] || I.page) + '</span><span class="cn-tx"><b>' + esc(x.title) + '</b>' + (x.sub ? '<small>' + esc(x.sub) + '</small>' : '') + '</span>' +
       (x.tag ? '<em>' + esc(x.tag) + '</em>' : '') + '</div>'; }).join('')).join('')
-      : '<div class="cn-none"><b>Nothing matches “' + esc(raw.trim()) + '”</b><span>Try a batch or order number, a part code, or a customer’s name.</span></div>';
+      : '<div class="cn-none"><b>Nothing matches “' + esc(raw.trim()) + '”</b><span>' + esc(HINT()) + '</span></div>';
     pal.querySelector('input').setAttribute('aria-activedescendant', list.length ? 'cnIt' + idx : '');
   }
   function move(d) { if (!list.length) return; idx = (idx + d + list.length) % list.length; pal.querySelectorAll('.cn-it').forEach((el, i) => { el.classList.toggle('on', i === idx); el.setAttribute('aria-selected', i === idx); if (i === idx) el.scrollIntoView({ block: 'nearest' }); }); pal.querySelector('input').setAttribute('aria-activedescendant', 'cnIt' + idx); }
@@ -2281,7 +2316,7 @@ const CalgasNav = (function () {
   }
   function close(quiet) { if (!pal) return; pal.remove(); pal = null; if (!quiet && lastFocus && lastFocus.isConnected) try { lastFocus.focus(); } catch (e) {} }
   function button() {
-    const host = document.querySelector(C.searchHost); if (!host || document.getElementById('cnSearch')) return;
+    const host = C.searchHost && document.querySelector(C.searchHost); if (!host || document.getElementById('cnSearch')) return;
     const b = document.createElement('button'); b.type = 'button'; b.id = 'cnSearch'; b.className = 'cn-search'; b.setAttribute('aria-label', 'Search or jump to'); b.setAttribute('aria-keyshortcuts', 'Control+K');
     b.innerHTML = svg(I.find) + '<span>' + esc(C.placeholder) + '</span><kbd>' + KEY + '</kbd>';
     b.addEventListener('click', () => open());
@@ -2534,7 +2569,7 @@ function cxText(html) { return String(html || '').replace(/<br\s*\/?>/gi, ', ').
    app opens at once next time and refreshes behind what is on screen.
    ========================================================================= */
 
-const APP_VERSION = '4.9.0';
+const APP_VERSION = '4.10.0';
 const OD_API_URL = 'https://script.google.com/macros/s/AKfycbx_STLX2W1VDwOsxv3UpdpbPitg2ICXHXtbItWEvesmoQsuBdKO9Eg6KHwSoIZlPeO0CA/exec';
 const STOCK_API_URL = 'https://script.google.com/macros/s/AKfycbzs_aW0G-NvVvs-_Yk41d4esq1lkKVBTzQEQTrbbIKe7kQfoYdXD3cuhd6Wt2UQ6MU0/exec';
 const APP_URL = 'https://calgas.github.io/Orders-Dispatch/';
@@ -4621,7 +4656,7 @@ function renderTrace() {
   setTitle('More', 'Trace');
   const fromHash = location.hash.split('?')[1];
   if (fromHash) { S.view.trace = decodeURIComponent(fromHash); history.replaceState(null, '', '#/trace'); }
-  const q = U(S.view.trace || '');
+  const q = U(S.view.trace || '').replace(/\s+/g, '');
   let out = '';
   if (q) {
     const steps = [];
@@ -4642,8 +4677,8 @@ function renderTrace() {
     out = steps.length ? `<div class="card"><div class="card-head"><div><h3>${esc(q)}</h3></div>${xlBtn('trace')}</div><div class="rows">${steps.map(s => `<div class="row"><div class="r-main"><b>${esc(s[0])}</b><small style="display:block">${s[1]}</small></div><div class="r-side muted">${typeof s[2] === 'string' && s[2].indexOf('<') === -1 ? esc(s[2]) : s[2]}</div></div>`).join('')}</div></div>`
       : `<div class="card empty"><div class="big">🔎</div>Nothing found for ${esc(q)}.</div>`;
   }
-  return `<div class="page-head"><div><p style="margin:0">Type a serial number (like K0123), a batch (CMPL0057), an order or a dispatch number.</p></div></div>
-    <div class="toolbar"><input class="input mono" id="traceInput" value="${esc(S.view.trace || '')}" placeholder="K0123 or CMPL0057" style="max-width:320px;text-transform:uppercase" autocapitalize="characters"><button class="btn btn-primary" data-act="trace-go">${ico('search')}Trace</button></div>${out}`;
+  return `<div class="page-head"><div><p style="margin:0">Type a serial number (like CHD2544J278BA0001), a batch (CMPL0057), an order or a dispatch number.</p></div></div>
+    <div class="toolbar"><input class="input mono" id="traceInput" value="${esc(S.view.trace || '')}" placeholder="CHD2544J278BA0001 or CMPL0057" style="max-width:320px;text-transform:uppercase" autocapitalize="characters"><button class="btn btn-primary" data-act="trace-go">${ico('search')}Trace</button></div>${out}`;
 }
 afterRender.trace = () => { const i = $('#traceInput'); if (i) { i.addEventListener('keydown', e => { if (e.key === 'Enter') ACT['trace-go'](); }); if (!S.view.trace) i.focus(); } };
 ACT['trace-go'] = () => { S.view.trace = $('#traceInput').value.trim(); render(); };
